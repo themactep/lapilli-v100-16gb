@@ -60,7 +60,8 @@ struct KvSwitches {
 // The elastic KV's base cells per session (elastic_kv_floor), 0 when the start backs the whole context.
 int64_t elastic_base(const Options& o, int64_t want) {
     const int64_t base = o.batch > 0 ? core::kElasticKvBaseBatch : core::kElasticKvBase;
-    return o.serve && o.kv_resident == 0 && !o.vram_elastic && want > base ? base : 0;
+    return o.serve && o.kv_resident == 0 && !o.vram_elastic && want > base &&
+           !kernels::cpu::cpu_experts_gpu_only() ? base : 0;
 }
 
 // As in sessions(), only the solo session owns scratch and the RoPE table. Extra slots share both.

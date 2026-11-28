@@ -234,7 +234,7 @@
 "                       --expert-cache auto sizes the tier. The value given is kept on every model (0\n"
 "                       included); unset, each model leaves its own spare. A model\n"
 "                       raises a value below the floor it needs (128 MiB; 256 on Windows and WSL2)\n"
-"                       and the start log says so\n"
+"                       and the start log says so; a serving prompt read keeps at least 512 MiB free\n"
 "  --lora-vram-mib N    VRAM the primary GPU keeps for LoRA adapters, their tables and scratch: the server\n"
 "                       counts it for the adapters it starts with (give more to load others later). With\n"
 "                       it, a running slot also keeps room for the graphs of its windows with adapters\n"

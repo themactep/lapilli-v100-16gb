@@ -49,8 +49,10 @@ int64_t elastic_kv_floor(Context& context) {
     // (a dense model has no expert cache to give the unbacked cells' VRAM to: its K/V is backed whole)
     // (Lapilli) without the driver's virtual memory management (a V100 under Windows) every pool is allocated whole, so the
     // start counts it whole too
+    // A GPU-only run (a CPU without a CPU expert kernel) cannot let the KV take cache slots: an expert evicted from the
+    // cache would have nowhere else on this run.  The whole KV is resident from the start and the cache is sized around it.
     return o.serve && !split_same && !g.dense() && o.kv_resident == 0 && !o.vram_elastic && basalt::core::vmm::supported() &&
-           o.max_context > kv_base ? kv_base : 0;
+           o.max_context > kv_base && !basalt::kernels::cpu::cpu_experts_gpu_only() ? kv_base : 0;
 }
 
 int sessions(Context& context) {

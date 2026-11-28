@@ -21,6 +21,13 @@ inline constexpr int64_t kDefaultContext = model::flag_default::max_context;
 static_assert((uint64_t) model::flag_default::ram_reserve_mib << 20 == basalt::platform::kDefaultRamReserveBytes,
               "--ram-reserve-mib starts at the platform's own reserve");
 
+/// A prompt read allocates its cuBLAS and dequant buffers outside the layout the expert cache lends it, so a
+/// serving run keeps at least this much free even when `--vram-reserve-mib` asks for less.
+inline constexpr int kPromptVramReserveMib = 512;
+inline int prompt_vram_reserve_mib(int asked) {
+    return asked < kPromptVramReserveMib ? kPromptVramReserveMib : asked;
+}
+
 /// The flags every model takes.
 struct CommonOptions {
     virtual ~CommonOptions() = default;

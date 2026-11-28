@@ -283,6 +283,12 @@ target_link_libraries(chunk_plan_test PRIVATE warnings)
 basalt_cpu_test(NAME chunk_plan_test COMMAND chunk_plan_test)
 set_tests_properties(chunk_plan_test PROPERTIES TIMEOUT 60)
 
+add_executable(prompt_reserve_test tests/program/prompt_reserve_test.cpp)
+target_include_directories(prompt_reserve_test PRIVATE include)
+target_link_libraries(prompt_reserve_test PRIVATE warnings)
+basalt_cpu_test(NAME prompt_reserve_test COMMAND prompt_reserve_test)
+set_tests_properties(prompt_reserve_test PROPERTIES TIMEOUT 60)
+
 # the start-up picks for settings left out: the rules and the printed line (CPU only)
 add_executable(image_loan_test tests/program/image_loan_test.cpp)
 target_link_libraries(image_loan_test PRIVATE engine_session warnings)

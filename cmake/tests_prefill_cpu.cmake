@@ -47,6 +47,12 @@ if(BUILD_TESTING)
     set_property(SOURCE tests/prefill/peer_share_parity.cu APPEND PROPERTY COMPILE_OPTIONS
                  ${BASALT_PEER_ARCH_FLAGS})
   endif()
+
+  # an ordered pair's peer copies return the source bytes exactly, over the peer access the engine enables (Volta P2P gate)
+  add_executable(peer_copy_test tests/cuda/peer_copy_test.cpp)
+  target_link_libraries(peer_copy_test PRIVATE ${_gpu_runtime_target})
+  basalt_gpu_test(NAME peer_copy_test COMMAND peer_copy_test)
+  set_tests_properties(peer_copy_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
   if(BASALT_MODEL_QWEN4EXP)
   add_executable(prefill_pinned_copy_test tests/models/qwen4exp/prefill/prefill_pinned_copy_test.cpp)
   target_include_directories(prefill_pinned_copy_test PRIVATE src)

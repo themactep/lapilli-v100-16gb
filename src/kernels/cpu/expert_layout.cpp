@@ -115,6 +115,13 @@ bool cpu_neon_ok() {
     return ok;
 }
 
+namespace {
+bool g_cpu_experts_gpu_only = false;
+}
+
+void set_cpu_experts_gpu_only(bool on) { g_cpu_experts_gpu_only = on; }
+bool cpu_experts_gpu_only() { return g_cpu_experts_gpu_only; }
+
 std::string cpu_name() {
     if constexpr (platform::kArm64) {   // no CPUID: the OS's name for the processor
         const std::string name = platform::cpu_info().name;

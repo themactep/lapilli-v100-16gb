@@ -8,6 +8,8 @@
 
 #include <cstdlib>   // getenv
 
+#include "basalt/kernels/cpu/expert_layout.hpp"
+
 namespace basalt::models::qwen4exp::serve {
 
 basalt::core::Verifier & Engine::stage_ver(int st) {
@@ -177,7 +179,7 @@ int Engine::init_verify() {
     if (peer.valid()) ver.set_peer(&peer);   // the window drives the peer tier itself
     for (const auto& xpe : xpeers)
         if (xpe->valid()) ver.add_peer(xpe.get());
-    ver.set_cpu_warm(drive.d.pool, drive.d.src);
+    ver.set_cpu_warm(basalt::kernels::cpu::cpu_experts_gpu_only() ? nullptr : drive.d.pool, drive.d.src);
     if (!ver.init(wt, g, ss, vh, native_head.loaded() ? &native_head : nullptr, basalt::models::qwen4exp::window_rows(o), err) ||
         (mtp_on && !mtp.bind(wt, multi_gpu ? &mtp_head : &native_head, ver.final_R_all(), err)) ||
         (df_on && !dflash2.bind(multi_gpu ? &mtp_head : &native_head, n_vocab, err)) ||

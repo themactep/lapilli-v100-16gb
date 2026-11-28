@@ -3,6 +3,7 @@
 #include "basalt/core/expert_tier.hpp"
 
 #include "basalt/kernels/cpu/exl3_cpu.hpp"
+#include "basalt/kernels/cpu/expert_layout.hpp"
 #include "basalt/log.hpp"
 #include "expert_tier_internal.hpp"
 
@@ -283,6 +284,9 @@ void ExpertTier::start_cpu(int layer, const float* x, const Lookup& lk, float* r
         cpu_batch_active_ = false;
         return;
     }
+    if (kernels::cpu::cpu_experts_gpu_only())
+        basalt::log::error("basalt", "expert tier layer %d: %d experts went to the CPU although every expert is on a GPU",
+                           layer, n);
     kernels::cpu::native_quant_act(f, x, act_);
     cpu_batch_active_ = pool_->start_split_multi_native(f, cpu_jobs_, n);
 }
