@@ -3,19 +3,70 @@
 #include "basalt/core/card_link.hpp"
 
 #include "basalt/core/on_device.hpp"
+#include "basalt/log.hpp"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 #include <cuda_runtime.h>
 
 namespace basalt::core {
 
+namespace {
+
+// A small byte-exact copy over an ordered pair's peer access, with the same calls the engine makes (the expert tiers'
+// cudaMemcpyPeerAsync and the verify plan's device-to-device cudaMemcpyAsync). False when a byte differs or a call
+// fails, with `err` naming it.
+bool peer_pair_exact(int a, int b, std::string& err) {
+    constexpr size_t kBytes = (1u << 20) + 64;
+    int prev = 0;
+    if (cudaGetDevice(&prev) != cudaSuccess) { (void) cudaGetLastError(); prev = 0; }
+    void* da = nullptr;
+    void* db = nullptr;
+    bool ok = cudaSetDevice(a) == cudaSuccess && cudaMalloc(&da, kBytes) == cudaSuccess;
+    if (ok) ok = cudaSetDevice(b) == cudaSuccess && cudaMalloc(&db, kBytes) == cudaSuccess;
+    std::vector<unsigned char> want(kBytes), got(kBytes);
+    if (ok) {
+        for (size_t i = 0; i < kBytes; ++i)
+            want[i] = (unsigned char) ((i * 131u + (unsigned) a * 17u + (unsigned) b) >> 3);
+        ok = cudaSetDevice(a) == cudaSuccess && cudaMemcpy(da, want.data(), kBytes, cudaMemcpyHostToDevice) == cudaSuccess;
+    }
+    if (!ok) err = cudaGetErrorString(cudaGetLastError());
+    for (int mode = 0; ok && mode < 2; ++mode) {
+        ok = cudaSetDevice(b) == cudaSuccess && cudaMemset(db, 0, kBytes) == cudaSuccess && cudaSetDevice(a) == cudaSuccess;
+        if (!ok) { err = cudaGetErrorString(cudaGetLastError()); break; }
+        const cudaError_t ce = mode == 0 ? cudaMemcpyPeerAsync(db, b, da, a, kBytes)
+                                         : cudaMemcpyAsync(db, da, kBytes, cudaMemcpyDeviceToDevice);
+        if (ce != cudaSuccess || cudaDeviceSynchronize() != cudaSuccess || cudaSetDevice(b) != cudaSuccess ||
+            cudaMemcpy(got.data(), db, kBytes, cudaMemcpyDeviceToHost) != cudaSuccess) {
+            err = cudaGetErrorString(ce != cudaSuccess ? ce : cudaGetLastError());
+            ok = false;
+            break;
+        }
+        if (std::memcmp(want.data(), got.data(), kBytes) != 0) {
+            size_t at = 0;
+            while (at < kBytes && want[at] == got[at]) ++at;
+            err = "bytes differ at " + std::to_string(at);
+            ok = false;
+        }
+    }
+    if (da != nullptr) { (void) cudaSetDevice(a); (void) cudaFree(da); }
+    if (db != nullptr) { (void) cudaSetDevice(b); (void) cudaFree(db); }
+    (void) cudaSetDevice(prev);
+    (void) cudaGetLastError();
+    return ok;
+}
+
+}  // namespace
+
 bool peer_access_off(int n, const char** why) {
+    (void) n;
     const char* e1 = std::getenv("BASALT_PEER_NO_P2P");
     const char* e2 = std::getenv("STRATA_PEER_NO_P2P");
-    const char* reason = "Volta";
+    const char* reason = "the environment";
     bool off = false;
     if (e1 && *e1) {
         reason = "BASALT_PEER_NO_P2P";
@@ -23,21 +74,16 @@ bool peer_access_off(int n, const char** why) {
     } else if (e2 && *e2) {
         reason = "STRATA_PEER_NO_P2P";
         off = std::strcmp(e2, "0") != 0;
-    } else {
-        for (int a = 0; a < n && !off; ++a) {
-            int major = 0;
-            if (cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, a) == cudaSuccess && major == 7) off = true;
-            (void) cudaGetLastError();
-        }
     }
     if (why != nullptr) *why = reason;
     return off;
 }
 
-int enable_peer_access(int n, int& tried) {
+int enable_peer_access(int n, int& tried, int& kept) {
     int pairs = 0, prev = 0;
     tried = 0;
-    if (peer_access_off(n)) return 0;   // (Lapilli) never on a Volta pair unless BASALT_PEER_NO_P2P=0 asks for it
+    kept = 0;
+    if (peer_access_off(n)) return 0;
     cudaGetDevice(&prev);
     for (int a = 0; a < n; ++a)
         for (int b = 0; b < n; ++b) {
@@ -52,7 +98,22 @@ int enable_peer_access(int n, int& tried) {
                 continue;
             }
             const cudaError_t e = cudaDeviceEnablePeerAccess(b, 0);
-            if (e == cudaSuccess || e == cudaErrorPeerAccessAlreadyEnabled) ++pairs;
+            if (e != cudaSuccess && e != cudaErrorPeerAccessAlreadyEnabled) {
+                (void) cudaGetLastError();
+                continue;
+            }
+            ++pairs;
+            std::string perr;
+            if (cudaSetDevice(a) == cudaSuccess && peer_pair_exact(a, b, perr)) {
+                ++kept;
+            } else {
+                (void) cudaSetDevice(a);
+                (void) cudaDeviceDisablePeerAccess(b);
+                (void) cudaGetLastError();
+                basalt::log::warn("basalt", "peer access: %d -> %d disabled, the copy self-test failed (%s); "
+                                            "its copies go through the host",
+                                  a, b, perr.empty() ? "a CUDA call failed" : perr.c_str());
+            }
             (void) cudaGetLastError();
         }
     (void) cudaSetDevice(prev);

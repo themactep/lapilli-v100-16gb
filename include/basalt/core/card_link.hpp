@@ -8,12 +8,14 @@
 namespace basalt::core {
 
 /// Opts every ordered pair of devices [0, n) into peer access, once per process; a pair the driver refuses is left alone and
-/// its copies go through page-locked host memory. Returns the pairs enabled; `tried` gets the pairs that could be.
-int enable_peer_access(int n, int& tried);
+/// its copies go through page-locked host memory. Every enabled pair is then self-tested with the copy calls the engine
+/// makes; a pair whose copies return different bytes is disabled again and its copies go through the host. Returns the
+/// pairs enabled; `tried` gets the pairs that could be, and `kept` those left enabled by the self-test.
+int enable_peer_access(int n, int& tried, int& kept);
 
 /// (Lapilli) Whether peer access stays off for the devices [0, n): BASALT_PEER_NO_P2P (or Strata's STRATA_PEER_NO_P2P) when set
-/// ("0" asks for it anyway), else as soon as one of them is a Volta (compute 7.x): direct copies between two V100s were found
-/// to return wrong data. enable_peer_access() enables nothing then. `why`, when given, gets the reason, for the log.
+/// ("0" asks for it anyway). Unset, every pair is tried and the copy self-test decides. `why`, when given, gets the reason,
+/// for the log.
 bool peer_access_off(int n, const char** why = nullptr);
 
 /// The current device's host->device bandwidth in GB/s from page-locked memory, the fastest of four timed bursts (a
