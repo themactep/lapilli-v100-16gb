@@ -264,6 +264,14 @@ void expert_pool_dispatch_multi(ExpertDispatch& d, const float* x_f, const int32
     for (int64_t i = 0; i < n; ++i)
         if (kind[i] < 0) { any_cpu = true; break; }
     const auto c1 = std::chrono::steady_clock::now();
+    if (any_cpu && basalt::kernels::cpu::cpu_experts_gpu_only()) {
+        for (int64_t i = 0; i < n; ++i)
+            if (kind[i] < 0 && ids[i] >= 0) {
+                basalt::log::error("basalt", "layer %lld expert %d: the dispatch sent it to the CPU although every "
+                                     "expert is on a GPU", (long long) d.layers, ids[i]);
+                break;
+            }
+    }
     if (any_cpu) {
         // a token whose experts all run on a GPU (CUDA0 or the peer) needs no CPU activation
         for (int64_t t = 0; t < n_tok; ++t) {

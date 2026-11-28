@@ -18,6 +18,13 @@ namespace basalt::program {
 /// The context of every model without --max-context.
 inline constexpr int64_t kDefaultContext = 8192;
 
+/// A prompt read allocates its cuBLAS and dequant buffers outside the layout the expert cache lends it, so a
+/// serving run keeps at least this much free even when `--vram-reserve-mib` asks for less.
+inline constexpr int kPromptVramReserveMib = 512;
+inline int prompt_vram_reserve_mib(int asked) {
+    return asked < kPromptVramReserveMib ? kPromptVramReserveMib : asked;
+}
+
 /// The flags every model takes.
 struct CommonOptions {
     virtual ~CommonOptions() = default;

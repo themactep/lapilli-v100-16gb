@@ -23,8 +23,10 @@ int layer_plan(Context& context) {
     // first and at full size, and the prompt path is laid out in the tail of it (`Prefill::relayout`), so it withholds
     // no VRAM of its own and this reserve is zero.  Only without a profile to fill a cache from do the buffers take a reserve, and then this estimate stands in for buffers that cannot be
     // priced exactly yet because the sessions do not exist.  `plan_lend` uses the exact `Prefill::bytes_needed` as
-    // soon as it can.
-    const bool pf_borrow = !o.expert_profile.empty();   // (a dense model has no profile and no cache to borrow from)
+    // soon as it can.  A dense model has no profile and no cache to borrow from.  A GPU-only run (a CPU without AVX2)
+    // never lends: an expert a loan took out has nowhere to compute, so the buffers are withheld before the peer tiers
+    // are sized and every expert keeps its GPU place.
+    const bool pf_borrow = !o.expert_profile.empty() && !basalt::kernels::cpu::cpu_experts_gpu_only();
     // From 1024-token chunks the prompt path also holds a ring of whole expert blobs, which a split without borrowing
     // books here (without it the cards would fill and the draft head no longer fit).
     const int64_t split_ring_mib =

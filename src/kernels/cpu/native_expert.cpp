@@ -18,6 +18,7 @@
 #include "basalt/platform/compiler.hpp"
 
 #include "basalt/ggml/ggml.h"
+#include "basalt/log.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -194,6 +195,36 @@ void mx8_down_rows(const NativeFmt& f, const uint8_t* blob, const void* const* h
 
 }  // namespace
 
+// The activation type a weight format's CPU dot takes, without asking a vector table (a GPU-only run on a CPU
+// without AVX2 has none): the same `vec_dot_type` the AVX2 and AVX-512 tables carry.
+static int dot_type_for(int type) {
+    switch (type) {
+        case GGML_TYPE_Q2_0:
+        case GGML_TYPE_Q5_0:
+        case GGML_TYPE_Q8_0:
+        case GGML_TYPE_IQ4_NL:
+        case GGML_TYPE_NVFP4:
+        case GGML_TYPE_MXFP8: return GGML_TYPE_Q8_0;
+        case GGML_TYPE_Q5_1:
+        case GGML_TYPE_Q8_1: return GGML_TYPE_Q8_1;
+        case GGML_TYPE_Q2_K:
+        case GGML_TYPE_Q3_K:
+        case GGML_TYPE_Q4_K:
+        case GGML_TYPE_Q5_K:
+        case GGML_TYPE_Q6_K:
+        case GGML_TYPE_Q8_K:
+        case GGML_TYPE_IQ2_XXS:
+        case GGML_TYPE_IQ2_XS:
+        case GGML_TYPE_IQ3_XXS:
+        case GGML_TYPE_IQ3_S:
+        case GGML_TYPE_IQ2_S:
+        case GGML_TYPE_IQ4_XS:
+        case GGML_TYPE_IQ1_S:
+        case GGML_TYPE_IQ1_M: return GGML_TYPE_Q8_K;
+        default: return -1;
+    }
+}
+
 bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt& f, std::string& err,
                 float swiglu_limit, int up_type) {
     if (up_type < 0) up_type = gu_type;
@@ -247,27 +278,43 @@ bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt
         }
         return true;
     }
-    const ggml_type_traits_cpu* tg = traits(gu_type);
-    const ggml_type_traits_cpu* tu = traits(up_type);
-    const ggml_type_traits_cpu* td = traits(d_type);
-    if (tg == nullptr || tg->vec_dot == nullptr || td == nullptr || td->vec_dot == nullptr || tu == nullptr ||
-        tu->vec_dot == nullptr) {
-        err = "native experts: no CPU dot product for type " +
-              std::to_string(!(tg && tg->vec_dot) ? gu_type : !(tu && tu->vec_dot) ? up_type : d_type);
-        return false;
+    const bool gpu_only = cpu_experts_gpu_only() && !cpu_avx2_ok();
+    int gu_act = -1, d_act = -1;
+    const ggml_type_traits_cpu* tg = gpu_only ? nullptr : traits(gu_type);
+    const ggml_type_traits_cpu* tu = gpu_only ? nullptr : traits(up_type);
+    const ggml_type_traits_cpu* td = gpu_only ? nullptr : traits(d_type);
+    const int up_act = dot_type_for(up_type);
+    if (gpu_only) {
+        // the layout needs the formats' shapes, not a dot product: no expert will run on this CPU
+        gu_act = dot_type_for(gu_type);
+        d_act = dot_type_for(d_type);
+        if (gu_act < 0 || d_act < 0 || up_act != gu_act) {
+            err = "native experts: no CPU dot product for type " +
+                  std::to_string(gu_act < 0 ? gu_type : d_act < 0 ? d_type : up_type);
+            return false;
+        }
+    } else {
+        if (tg == nullptr || tg->vec_dot == nullptr || td == nullptr || td->vec_dot == nullptr || tu == nullptr ||
+            tu->vec_dot == nullptr) {
+            err = "native experts: no CPU dot product for type " +
+                  std::to_string(!(tg && tg->vec_dot) ? gu_type : !(tu && tu->vec_dot) ? up_type : d_type);
+            return false;
+        }
+        gu_act = (int) tg->vec_dot_type;
+        d_act = (int) td->vec_dot_type;
+        const ggml_type_traits_cpu* ag = traits(gu_act);
+        const ggml_type_traits_cpu* ad = traits(d_act);
+        if (ag == nullptr || ag->from_float == nullptr || ad == nullptr || ad->from_float == nullptr) {
+            err = "native experts: cannot quantize an activation for this layer";
+            return false;
+        }
     }
-    if (tu->vec_dot_type != tg->vec_dot_type || n_embd % ggml_blck_size((ggml_type) up_type) ||
+    if (up_act != gu_act || n_embd % ggml_blck_size((ggml_type) up_type) ||
         (up_type != gu_type && (gu_type == GGML_TYPE_NVFP4 || up_type == GGML_TYPE_NVFP4 || gu_type == GGML_TYPE_Q2_0 ||
                                up_type == GGML_TYPE_Q2_0))) {
         // NVFP4's scale tail and the Q2_0 kernels' own activations are whole-layer
         err = "native experts: gate type " + std::to_string(gu_type) + " and up type " + std::to_string(up_type) +
               " cannot share one layer";
-        return false;
-    }
-    const ggml_type_traits_cpu* ag = traits(tg->vec_dot_type);
-    const ggml_type_traits_cpu* ad = traits(td->vec_dot_type);
-    if (ag == nullptr || ag->from_float == nullptr || ad == nullptr || ad->from_float == nullptr) {
-        err = "native experts: cannot quantize an activation for this layer";
         return false;
     }
     if (n_embd <= 0 || n_ff <= 0) {
@@ -285,14 +332,14 @@ bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt
     // an MXFP8 down reads whole 128-value blocks: its rows end in zero columns past n_ff
     const int64_t n_ffk = d_type == GGML_TYPE_MXFP8 ? (n_ff + 127) / 128 * 128 : n_ff;
     if (n_embd % ggml_blck_size((ggml_type) gu_type) || n_ffk % ggml_blck_size((ggml_type) d_type) ||
-        n_embd % ggml_blck_size(tg->vec_dot_type) || n_ffk % ggml_blck_size(td->vec_dot_type)) {
+        n_embd % ggml_blck_size((ggml_type) gu_act) || n_ffk % ggml_blck_size((ggml_type) d_act)) {
         err = "native experts: expert geometry is not whole blocks";
         return false;
     }
     f.gu_type = gu_type;
     f.d_type = d_type;
-    f.gu_act = (int) tg->vec_dot_type;
-    f.d_act = (int) td->vec_dot_type;
+    f.gu_act = gu_act;
+    f.d_act = d_act;
     f.n_embd = n_embd;
     f.n_ff = n_ff;
     f.n_ffk = n_ffk;
@@ -313,8 +360,8 @@ bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt
     }
     f.tail = gu_type == GGML_TYPE_NVFP4 ? kNvfp4Tail : 0;
     f.bytes += f.tail;
-    f.act_bytes = ggml_row_size(tg->vec_dot_type, n_embd);
-    f.h_bytes = ggml_row_size(td->vec_dot_type, n_ffk);
+    f.act_bytes = ggml_row_size((ggml_type) gu_act, n_embd);
+    f.h_bytes = ggml_row_size((ggml_type) d_act, n_ffk);
     if (f.act_bytes > kNativeActBytes || f.h_bytes > kNativeHBytes) {
         err = "native experts: activation larger than the pool's buffers";
         return false;
@@ -353,7 +400,15 @@ void quantize_act(int act_type, const float* x, void* dst, int64_t n) {
 
 }  // namespace
 
+static void refuse_gpu_only(const char* what) {
+    if (!cpu_experts_gpu_only()) return;
+    basalt::log::error("basalt generate", "%s: an expert reached the CPU on a run whose experts must stay on the GPUs",
+                       what);
+    std::abort();
+}
+
 void native_quant_act(const NativeFmt& f, const float* x, void* dst) {
+    refuse_gpu_only("native_quant_act");
     if (f.gu_act == kNativeActF32) {   // EXL3: transformed per expert, inside the row kernels
         std::memcpy(dst, x, f.act_bytes);
         return;
@@ -362,6 +417,7 @@ void native_quant_act(const NativeFmt& f, const float* x, void* dst) {
 }
 
 void native_quant_h(const NativeFmt& f, const float* h, void* dst) {
+    refuse_gpu_only("native_quant_h");
     if (f.d_act == kNativeActF32) {
         std::memcpy(dst, h, f.h_bytes);
         return;
@@ -378,6 +434,7 @@ void native_quant_h(const NativeFmt& f, const float* h, void* dst) {
 
 void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* act, int nt, float* const* ff,
                     int r0, int r1) {
+    refuse_gpu_only("native_gu_rows");
     if (exl3_supported(f.gu_type)) {
         // no loader sets a softcap or limit on an EXL3 layer; the kernels have none, so this guards a caller bug
         if (f.gate_softcap > 0.f || f.up_softcap > 0.f || f.swiglu_limit > 0.f || f.gelu) {
@@ -498,6 +555,7 @@ void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* 
 
 void native_down_rows(const NativeFmt& f, const uint8_t* blob, const void* const* hq, int nt, float* const* out,
                       int r0, int r1) {
+    refuse_gpu_only("native_down_rows");
     if (exl3_supported(f.d_type)) {
         exl3_down_rows(exl3_isa(), f, blob, (const float* const*) hq, nt, out, r0, r1);
         return;
