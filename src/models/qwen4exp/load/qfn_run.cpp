@@ -218,20 +218,40 @@ int run_engine(Options& o, std::vector<program::GpuCard>& chosen_cards) {
     }
     basalt::kernels::RopeScaling rope_cfg;
     if (const auto code = cli::validate_generation_options(o, multi_gpu, vram_floor_mib())) return *code;
+    if (o.vram_reserve_given && o.serve && o.prefill_chunk > 0) {
+        const int floor = basalt::program::prompt_vram_reserve_mib(o.vram_reserve_mib);
+        if (floor != o.vram_reserve_mib) {
+            basalt::log::warn("basalt generate", "--vram-reserve-mib %d leaves too little for a prompt read: %d MiB stay free",
+                              o.vram_reserve_mib, floor);
+            o.vram_reserve_mib = floor;
+        }
+    }
 
     // **BEFORE ANYTHING ELSE.**  The CPU expert kernel is AVX-512 (VNNI + VBMI), so on a CPU without those features it
     // does not fail - it executes an illegal instruction at some unpredictable token.  Refusing at second zero is the
     // whole point of this check.
-    // ... and nothing runs on a CPU without AVX2 (NEON with the dot product on Arm64): every CPU expert kernel is AVX2 at
-    // least (the AVX-512 ones are chosen above it), and so is ggml-cpu, which the native pack's layout load initializes
-    // next - except the AVX1 tier of an x86 CPU without AVX2 (iq_avx1.cpp's i-quant rows, ggml_cpu_dots_avx1.cpp's table).
-    // Refused here, by name, rather than an illegal instruction in the first expert.
+    // ... and nothing runs on a CPU without a CPU expert kernel: AVX-512/AVX2/AVX1 on x86, NEON with the dot product on
+    // Arm64.  With none, the start continues only if every expert fits on the GPUs: the placement check at the end of
+    // the plan refuses a run that would leave one for the CPU.
     if (!basalt::kernels::cpu::cpu_kernels_ok() && (basalt::platform::kArm64 || !basalt::kernels::cpu::cpu_avx1_ok())) {
-        basalt::log::error("basalt generate", "this CPU (%s) does not support %s, which this engine's "
-                             "CPU expert kernels need",
-                     basalt::kernels::cpu::cpu_name().c_str(),
-                     basalt::platform::kArm64 ? "NEON with the Armv8.2 dot product" : "AVX");
-        return 2;
+        basalt::log::warn("basalt generate", "this CPU (%s) has no CPU expert kernels: every expert must stay on the GPUs",
+                     basalt::kernels::cpu::cpu_name().c_str());
+        basalt::kernels::cpu::set_cpu_experts_gpu_only(true);
+        if (o.prefill_cpu_share != 0.0) {
+            basalt::log::warn("basalt generate", "no CPU expert kernels: --prefill-cpu-share 0, the prompt path's experts stay on the GPUs");
+            o.prefill_cpu_share = 0.0;
+        }
+        // The prompt path withholds its buffers instead of lending cache slots: a lend would take an expert off the
+        // GPUs for the length of a prompt, and this run has no CPU to compute it.  The cache is sized around them and
+        // the peer tiers take the experts the smaller cache leaves out.
+        if (!o.prefill_given) {
+            o.prefill_auto = false;
+            o.prefill_auto_fit = false;
+            o.prefill_chunk = 4096;
+            basalt::log::info("basalt generate", "no CPU expert kernels: the prompt path keeps its own %lld-token buffers", (long long) o.prefill_chunk);
+        }
+        // The adaptive tier would evict an expert to RAM, where this run cannot compute it.
+        if (!o.adapt_every_given) o.adapt_every = 0;
     }
 
     std::string err;

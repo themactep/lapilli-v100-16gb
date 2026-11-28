@@ -1,4 +1,5 @@
 #include "basalt/core/prompt_stage.hpp"
+#include "basalt/kernels/cpu/expert_layout.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "context.hpp"
 
@@ -132,6 +133,20 @@ int prompt_split(Context& context) {
     // experts the RAM complement holds, so with the complement built they are read from it, not from the file.
     if (o.peer_device >= 1 && !peer.valid())
         if (const int rc = open_peer()) return rc;
+    if (basalt::kernels::cpu::cpu_experts_gpu_only() && context.xcache != nullptr) {
+        int64_t on = context.xcache->slots();
+        if (peer.valid()) on += peer.resident();
+        if (context.xpeers != nullptr)
+            for (const auto& xp : *context.xpeers)
+                if (xp != nullptr && xp->valid()) on += xp->resident();
+        if (on < g.n_layers * g.n_expert) {
+            basalt::log::error("basalt generate", "this CPU has no CPU expert kernels, so every expert must be on a GPU: "
+                                 "%lld of %lld are; lower --max-context, use more cards, or run on a CPU with AVX",
+                               (long long) on, (long long) (g.n_layers * g.n_expert));
+            return 1;
+        }
+        basalt::log::info("basalt generate", "GPU-only experts: all %lld are on the GPUs", (long long) on);
+    }
     for (auto& st : pstages) st->tier = &peers.tier(st->tier_at + 1);
     // ---- the prompt-time split: a part of a prompt longer than a chunk is read across the cards at the cuts the shares give
     // (model::stage_cuts).  The split reads a part in the chunks the main card alone would, so the chunk boundaries and the

@@ -38,6 +38,10 @@ bool cpu_avx512_ok();
 /// Whether this CPU (and its OS) runs the AVX2 kernels (AVX, AVX2, FMA, F16C): the floor of every expert kernel
 /// (q2_avx2.cpp, iq_avx2.cpp, and the ggml dot products).
 bool cpu_avx2_ok();
+/// A run whose experts all stay on the GPUs (`--no-pool`) on a CPU without AVX2: the pack's layout still loads, and a
+/// CPU expert kernel that is somehow reached refuses instead of executing an instruction this CPU does not have.
+void set_cpu_experts_gpu_only(bool on);
+bool cpu_experts_gpu_only();
 /// Whether this CPU (and its OS) also has the 256-bit AVX-VNNI instructions (`vpdpwssd`, `vpdpbusd`) and BMI2.
 bool cpu_avxvnni_ok();
 /// Whether this CPU (and its OS) also has the 256-bit AVX-VNNI-INT8 instructions (`vpdpbssd`).

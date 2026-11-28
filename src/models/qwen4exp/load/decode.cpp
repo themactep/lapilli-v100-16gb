@@ -2,6 +2,8 @@
 #include "basalt/models/qwen4exp/draft_shape.hpp"
 #include "context.hpp"
 
+#include "basalt/kernels/cpu/expert_layout.hpp"
+
 namespace basalt::models::qwen4exp::generate {
 
 int decode(Context& context) {
@@ -73,7 +75,11 @@ int decode(Context& context) {
         vh.blob = thits.blob;
         vh.slot_off = xcache.slot_offsets();   // the device plan's pointers
         vh.n_slots = xcache.slots();
-        ver.set_cpu_warm(drive.d.pool, drive.d.src);
+        ver.set_cpu_warm(basalt::kernels::cpu::cpu_experts_gpu_only() ? nullptr : drive.d.pool, drive.d.src);
+        if (context.peer != nullptr && context.peer->valid()) ver.set_peer(context.peer);
+        if (context.xpeers != nullptr)
+            for (const auto& xpe : *context.xpeers)
+                if (xpe != nullptr && xpe->valid()) ver.add_peer(xpe.get());
         ver.set_route_tail_skip(o.route.tail_skip);
         ver.set_route_prior(o.route.prior);
         if (!ver.init(wt, g, ss, vh, native_head.loaded() ? &native_head : nullptr, o.spec, err)) {

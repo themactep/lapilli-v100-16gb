@@ -183,9 +183,11 @@ int sessions(Context& context) {
     const int64_t kv_base = o.batch > 0 ? basalt::core::kElasticKvBaseBatch : basalt::core::kElasticKvBase;
     // (a dense model has no expert cache to give the unbacked cells' VRAM to: its K/V is backed whole)
     // (Lapilli) the elastic KV (segments, KvArena) needs the driver's virtual memory management
+    // A GPU-only run (a CPU without AVX2) cannot let the KV take cache slots: an expert evicted from the cache would
+    // have nowhere else on this run.  The whole KV is resident from the start and the cache is sized around it.
     const int64_t kv_floor = o.serve && !multi_gpu && !g.dense() && o.kv_resident == 0 && !o.vram_elastic &&
-                             basalt::core::vmm::supported() &&
-                             o.max_context > kv_base ? kv_base : 0;
+                             basalt::core::vmm::supported() && o.max_context > kv_base &&
+                             !basalt::kernels::cpu::cpu_experts_gpu_only() ? kv_base : 0;
     basalt::core::qsa_set_kv_elastic(kv_floor);
     struct KvElasticGuard {
         bool active = true;
