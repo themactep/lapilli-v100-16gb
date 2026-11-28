@@ -129,18 +129,30 @@ std::optional<int> select_gpus(CommonOptions& o, std::vector<GpuCard>& chosen_ca
     }
     // a split hands a window's activations from one card to the next and a peer reads its experts device to device: both
     // want peer access, which every pair opts into once per process
-    // (Lapilli) BASALT_PEER_NO_P2P=1 (or STRATA_PEER_NO_P2P=1, Strata's setting) leaves every pair without peer access, as
-    // does the default as soon as a chosen card is a Volta (compute 7.x): direct copies between two V100s were found to
-    // return wrong data. The copies then go the long way, through the host, as for a pair the driver refuses.
-    // BASALT_PEER_NO_P2P=0 requests peer access anyway. enable_peer_access() itself keeps the same rule (card_link.cpp).
+    // (Lapilli) BASALT_PEER_NO_P2P=1 (or STRATA_PEER_NO_P2P=1, Strata's setting) leaves every pair without peer access.
+    // BASALT_PEER_NO_P2P=0 requests peer access. Unset, every pair is tried: every enabled pair is then self-tested with
+    // the copy calls the engine makes, and a pair whose copies return different bytes is disabled again, its copies going
+    // the long way through the host (card_link.cpp).
     if (gc.cards.size() > 1) {
         const char* why = "";
         if (basalt::core::peer_access_off((int) gc.cards.size(), &why)) {
             basalt::log::info("basalt", "peer access: off (%s)", why);
         } else {
-            int tried = 0;
-            const int pairs = basalt::core::enable_peer_access((int) gc.cards.size(), tried);
-            if (tried > 0) basalt::log::info("basalt", "peer access: %d of %d ordered pairs enabled", pairs, tried);
+            int tried = 0, kept = 0;
+            const int pairs = basalt::core::enable_peer_access((int) gc.cards.size(), tried, kept);
+            if (tried > 0)
+                basalt::log::info("basalt", "peer access: %d of %d ordered pairs enabled, %d kept by the copy self-test",
+                                  pairs, tried, kept);
+            bool volta = false;
+            for (size_t d = 0; d < gc.cards.size() && !volta; ++d) {
+                int major = 0;
+                if (cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, gc.cards[d].device) == cudaSuccess &&
+                    major == 7)
+                    volta = true;
+                (void) cudaGetLastError();
+            }
+            if (volta && tried > 0 && kept == pairs)
+                basalt::log::info("basalt", "peer access: every Volta pair copied byte-exactly");
         }
     }
     // Pre-allocate the 64-byte mapped wait-abort word on each chosen card before model loading claims VRAM/pinned RAM.
