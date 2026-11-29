@@ -242,7 +242,6 @@ Result Engine::slot_embeddings(int b, const float* rows, int n_rows, int64_t pos
 // missing meanwhile, and vis_detach gives each its expert back from RAM or the mapped experts file.
 bool Engine::vis_attach(int64_t tokens, std::string& e) {
     if (!o.vision_in_engine) { e = "this engine was started without --vision"; return false; }
-    if (pf_parts.empty()) { e = "the in-engine image encoder needs an expert cache"; return false; }
     if (vis_attached_tokens >= tokens) return true;
     if (vis_attached_tokens > 0) vis_detach();
     ba_join();
@@ -253,9 +252,17 @@ bool Engine::vis_attach(int64_t tokens, std::string& e) {
     apply_pending(true);
     if (!xq_drain()) { e = "an adaptive swap failed"; return false; }
     if (cudaDeviceSynchronize() != cudaSuccess) { e = std::string("device: ") + cudaGetErrorString(cudaGetLastError()); return false; }
-    PfPart& p = pf_parts[0];
+    // A GPU-only run keeps its prompt buffers, so there is no prompt part; the cache itself is what an encode lends.
+    PfPart& p = pf_parts.empty() ? vis_own_ : pf_parts[0];
+    if (pf_parts.empty()) {
+        p.cache = &xcache;
+        p.ses = &ss;
+        p.sp = &sp;
+        p.le = g.n_layers;
+    }
     for (const PfPart& q : pf_parts)
         if (!q.lent.empty()) { e = "a prompt's loan is still out (transient; the next read returns it)"; return false; }
+    if (!p.lent.empty()) { e = "a prompt's loan is still out"; return false; }
     const uint64_t need = vis_enc.arena_bytes(tokens);
     // The room: prefer the main card's cache tail down to the first slot whose expert has no RAM copy (or the prompt
     // path's loan), and fall back to the mapped experts file when the live cache holds the encode. A layer split keeps
@@ -335,10 +342,10 @@ bool Engine::vis_attach(int64_t tokens, std::string& e) {
 
 // the lent slots get their experts back from RAM or the mapped file, in the same slots, then the table goes up again
 void Engine::vis_detach() {
-    if (pf_parts.empty()) return;
+    PfPart& p = pf_parts.empty() ? vis_own_ : pf_parts[0];
+    if (pf_parts.empty() && p.lent.empty() && vis_attached_tokens == 0) return;
     // the refill targets the main card's cache: its own device must be current while the copies are queued
     const basalt::core::OnDevice on_main(0);
-    PfPart& p = pf_parts[0];
     if (vis_attached_tokens > 0) vis_enc.detach();
     vis_attached_tokens = 0;
     std::string e;

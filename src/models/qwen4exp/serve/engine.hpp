@@ -222,6 +222,7 @@ private:
         bool own_now = false;            // the prompt path's layout sits in `own` now
     };
     std::vector<PfPart> pf_parts{};
+    PfPart vis_own_{};   // the part an encode lends from when a GPU-only run keeps its prompt buffers (no prompt part)
     // ---- a read's loan coming back beside the first windows (loan_return.hpp): the main card's side of it, then what the
     // engine follows of it.  Every window, and whatever needs the whole cache, takes it through finish_loan_return.
     std::unique_ptr<serve_loans::LoanCopies> loan_card_;   // prompt_read.cpp's LoanCard, made by the first return
