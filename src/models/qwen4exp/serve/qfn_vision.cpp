@@ -170,8 +170,8 @@ Result QfnEngine::slot_embeddings(int b, const float* rows, int n_rows, int64_t 
 // missing meanwhile, and vis_detach gives each its expert back from RAM.
 bool QfnEngine::vis_attach(int64_t tokens, std::string& e) {
     if (!o.vision_in_engine) { e = "this engine was started without --vision"; return false; }
-    if (pf_parts.size() != 1 || pf_parts[0].first < 0 || !stages.empty()) {
-        e = "the in-engine image encoder needs one GPU's expert cache with a prompt lend region";
+    if (pf_parts.size() > 1 || !stages.empty()) {
+        e = "the in-engine image encoder needs one GPU's expert cache";
         return false;
     }
     if (vis_attached_tokens >= tokens) return true;
@@ -181,11 +181,18 @@ bool QfnEngine::vis_attach(int64_t tokens, std::string& e) {
     apply_pending(true);
     if (!xq_drain()) { e = "an adaptive swap failed"; return false; }
     if (cudaDeviceSynchronize() != cudaSuccess) { e = std::string("device: ") + cudaGetErrorString(cudaGetLastError()); return false; }
-    PfPart& p = pf_parts[0];
+    // A GPU-only run keeps its prompt buffers, so there is no prompt part; the cache itself is what an encode lends.
+    PfPart& p = pf_parts.empty() ? vis_own_ : pf_parts[0];
+    if (pf_parts.empty()) {
+        p.cache = &xcache;
+        p.ses = &ss;
+        p.sp = &sp;
+        p.le = g.n_layers;
+    }
     if (!p.lent.empty()) { e = "a prompt's loan is still out"; return false; }
     const int64_t k = serve_loans::cache_slots_for(*p.cache, vis_enc.arena_bytes(tokens));
-    // the room: the cache's tail down to the first slot whose expert has no RAM copy to refill it from (never less than
-    // the prompt path's loan region, which always has one)
+    // The first slot an encode may take: the cache tail whose experts the RAM copy holds (a GPU-only run keeps its
+    // prompt buffers, so there is no prompt loan, but the start still keeps the slots it would have lent in RAM).
     std::vector<uint8_t> in_ram;
     if (srcp == &src && src.complement_ready()) {
         in_ram.resize(host_res.size());
@@ -193,13 +200,19 @@ bool QfnEngine::vis_attach(int64_t tokens, std::string& e) {
             in_ram[i] = src.resident_blob((int64_t) i / g.n_expert, (int64_t) i % g.n_expert) != nullptr;
     }
     const int64_t floor = basalt::program::image_lend_floor(host_res, in_ram, p.cache->slots());
-    const int64_t room = p.cache->slots() - std::min<int64_t>(floor, p.first);
+    const auto lend_start = [&]() -> int64_t { return p.first >= 0 ? std::min<int64_t>(floor, p.first) : floor; };
+    const int64_t room = p.cache->slots() - lend_start();
     if (k <= 0 || k > room) {
         e = "the image needs " + std::to_string((long long) k) + " expert-cache slots and " + std::to_string((long long) room) +
             " can be lent";
         return false;
     }
     const int32_t first = (int32_t) (p.cache->slots() - k);
+    if (first < lend_start()) {
+        e = "the image needs " + std::to_string((long long) k) + " expert-cache slots, " +
+            std::to_string((long long) (p.cache->slots() - lend_start())) + " are lendable";
+        return false;
+    }
     for (int64_t l = p.lb; l < p.le; ++l)
         for (int64_t ex = 0; ex < g.n_expert; ++ex) {
             const size_t i = (size_t) (l * g.n_expert + ex);
@@ -221,8 +234,8 @@ bool QfnEngine::vis_attach(int64_t tokens, std::string& e) {
 
 // the lent slots get their experts back from RAM, in the same slots, then the table goes up again
 void QfnEngine::vis_detach() {
-    if (pf_parts.empty()) return;
-    PfPart& p = pf_parts[0];
+    PfPart& p = pf_parts.empty() ? vis_own_ : pf_parts[0];
+    if (pf_parts.empty() && p.lent.empty() && vis_attached_tokens == 0) return;
     if (vis_attached_tokens > 0) vis_enc.detach();
     vis_attached_tokens = 0;
     std::string e;
