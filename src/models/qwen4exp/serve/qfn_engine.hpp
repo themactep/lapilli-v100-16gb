@@ -218,6 +218,7 @@ private:
         bool own_now = false;            // the prompt path's layout sits in `own` now
     };
     std::vector<PfPart> pf_parts{};
+    PfPart vis_own_{};   // the part an encode lends from when a GPU-only run keeps its prompt buffers (no prompt part)
     // A prompt read beside decoding slots lends at most this many cache slots, so their experts stay in the
     // cache, and its streamed ring is this deep (the loan shrinks with it); otherwise the ring is full depth.
     static constexpr int64_t kLendCapDecoding = 1216;
