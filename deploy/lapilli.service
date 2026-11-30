@@ -1,0 +1,26 @@
+[Unit]
+Description=Lapilli (Basalt) Qwen3.8-Flash-Next on four V100s
+After=network-online.target local-fs.target
+Wants=network-online.target
+RequiresMountsFor=/home/paul/lapilli-v100 /mnt/models
+
+[Service]
+Type=simple
+User=paul
+Group=paul
+WorkingDirectory=/home/paul/lapilli-v100
+Environment=HOME=/home/paul
+Environment=PYTHONUNBUFFERED=1
+# Requests that name no reasoning effort run without thinking: a coding harness's routine calls and a summarization
+# request spend the whole output cap on the answer. The page names an effort per conversation; a client opts in with
+# "reasoning_effort": "high" (and a cap large enough for thinking and the answer).
+ExecStart=/home/paul/lapilli-v100/bin/basalt serve /mnt/models/basalt/Qwen3.8-FN-UD-IQ3_XXS.basalt --gpu 0,1,2,3 --host 0.0.0.0 --port 8080 --max-context 65536 --reasoning-effort none --reasoning-budget-tokens 8192 --vision dynamic
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=120
+LimitMEMLOCK=infinity
+LimitNOFILE=524288
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target
