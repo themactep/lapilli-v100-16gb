@@ -9,7 +9,7 @@ from serve.frontend import EFFORT_TIERS, effort_kwargs, images_of, mark_think_li
 from serve.prompt import CTX_SLACK, PromptText, log_shortening, overflow_error, room_error
 from serve.engine.image_source import USAGE as IMAGE_USAGE, VIDEO as VIDEO_KIND, ImageRefused
 from serve.engine.vision import IMAGE_WAITING_BYTES, VIDEO_REQUEST_BYTES
-from serve.service_core import EFFORT_TEXT, LIVE_EVERY_S, LIVE_MIN_S, READ_PRINT_EVERY, _refuse_images, slot_tag
+from serve.service_core import EFFORT_TEXT, LIVE_EVERY_S, LIVE_MIN_S, READ_PRINT_EVERY, SMALL_CAP_NO_THINKING, _refuse_images, slot_tag
 import json
 import os
 from serve.frontend import literal_matcher
@@ -196,6 +196,15 @@ class ServicePrompt:
             return kwargs
         return {**{k: v for k, v in kwargs.items() if k != "reasoning_effort"}, "enable_thinking": False}
 
+    def small_cap_kwargs(self, kwargs: dict, max_new) -> dict:
+        """A cap too small for thinking and an answer runs without thinking, unless the request asks for it or for an
+        effort: a summarization request with a few thousand tokens must spend them on the summary, not on thinking."""
+        if max_new is None or max_new <= 0 or max_new > SMALL_CAP_NO_THINKING:
+            return kwargs
+        if kwargs.get("enable_thinking") is not None or "reasoning_effort" in kwargs:
+            return kwargs
+        return {**kwargs, "enable_thinking": False}
+
     def thinking_kwargs(self, kwargs: dict) -> dict:
         """The request's template kwargs, with the server's default effort when it names no effort and no thinking
         switch (a request's budget already named a level); `minimal` is thinking off for a template without that level."""
@@ -286,6 +295,7 @@ class ServicePrompt:
         does for every request, instead of a 400. `cont` (the request's continue_final_message): see
         continuation(); a continued text goes on as text (thinking is over), a continued thinking as thinking."""
         self.embeddings.path = None
+        kwargs = self.small_cap_kwargs(kwargs, max_new)
         kwargs = self.thinking_kwargs(kwargs)
         continued = self.continuation(messages, force, cont)
         if continued == "empty":                        # nothing written yet: the answer starts as usual

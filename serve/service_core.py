@@ -35,6 +35,9 @@ ANSWER_ROOM_MIN_CAP = 32
 ANSWER_RESERVE_MIN = 512
 WRAP_SOFT_MAX = 32          # tokens a budget wrap that stops the engine softly may keep past the budget
 QUOTE_CONTINUE_MAX = 8      # markers the answer may end on inside a quote that the reply goes on past
+# A request whose whole output cap is below this cannot hold a thinking pass and an answer: it runs without thinking
+# unless it asks for thinking. An auto-compaction that caps the summary at a few thousand tokens is the case.
+SMALL_CAP_NO_THINKING = 4096
 QUEUE_BEAT_S = 10.0         # a request waiting for the single turn sends a keep-alive this often
 TABLE_ROOM_GIB = 4          # left free in RAM beside a model's table, when the page asks for it there
 KEEPALIVE_S = 10.0          # a stream quiet this long (a held-back tool argument) gets a keep-alive
