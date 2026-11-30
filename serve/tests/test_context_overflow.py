@@ -49,6 +49,13 @@ class ContextOverflow(unittest.TestCase):
         finally:
             c.close()
 
+    def test_a_small_output_cap_runs_without_thinking(self):
+        self.assertEqual(self.svc.small_cap_kwargs({}, 3038), {"enable_thinking": False})
+        self.assertEqual(self.svc.small_cap_kwargs({}, 8192), {})
+        self.assertEqual(self.svc.small_cap_kwargs({}, None), {})
+        self.assertEqual(self.svc.small_cap_kwargs({"reasoning_effort": "high"}, 3038), {"reasoning_effort": "high"})
+        self.assertEqual(self.svc.small_cap_kwargs({"enable_thinking": True}, 512), {"enable_thinking": True})
+
     def test_overflow_is_a_recognisable_400_before_streaming(self):
         cases = ((150722, None, False, "no room to answer"), (150722, 16, True, "no room to answer"),
                  (150722, 16, False, "+ max tokens (16)"), (1024, CTX, False, f"+ max tokens ({CTX})"))
