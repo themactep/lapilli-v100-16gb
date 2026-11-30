@@ -113,3 +113,23 @@ split could not be measured here.
 - `fallback: GDN qkv + z without dense_tc_pair (types 14 / 14)` and `(types 8 / 8)`.
 - `this CPU has no AVX-512: the expert kernels run on ggml-cpu vec_dot (no AVX2)`: expected on this host; no expert
   runs on the CPU in the GPU-only mode.
+
+## Serving
+
+The service used here is [`deploy/lapilli.service`](../../deploy/lapilli.service): four cards, 64K context, the LAN
+port, and boot autostart. Install it with `sudo install -m 0644 deploy/lapilli.service /etc/systemd/system/` then
+`sudo systemctl enable --now lapilli`.
+
+It starts with `--reasoning-effort none`. A request that names no reasoning effort runs without thinking, so a coding
+harness's routine calls and a summarization request spend their whole output cap on the answer. The web page names an
+effort per conversation and is not affected.
+
+For a hard task, name the effort and leave room for both parts:
+
+```json
+{"model": "Qwen3.8-Flash-Next UD-IQ3_XXS", "reasoning_effort": "high", "max_tokens": 16384,
+ "messages": [{"role": "user", "content": "..."}]}
+```
+
+A request with an output cap of 4,096 tokens or less runs without thinking unless it names an effort; an auto-compaction
+with a few-thousand-token cap is the case this protects.
