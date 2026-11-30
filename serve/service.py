@@ -69,6 +69,9 @@ ANSWER_ROOM_MIN_CAP = 32
 ANSWER_RESERVE_MIN = 512
 WRAP_SOFT_MAX = 32          # tokens a budget wrap that stops the engine softly may keep past the budget
 QUOTE_CONTINUE_MAX = 8      # markers the answer may end on inside a quote that the reply goes on past
+# A request whose whole output cap is below this cannot hold a thinking pass and an answer: it runs without thinking
+# unless it asks for thinking. An auto-compaction that caps the summary at a few thousand tokens is the case.
+SMALL_CAP_NO_THINKING = 4096
 QUEUE_BEAT_S = 10.0         # a request waiting for the single turn sends a keep-alive this often
 KEEPALIVE_S = 10.0          # a stream quiet this long (a held-back tool argument) gets a keep-alive
 # live tok/s is a windowed rate: a mean since the first token spikes at the start of an answer
@@ -1553,6 +1556,15 @@ class Service:
             return kwargs
         return {**{k: v for k, v in kwargs.items() if k != "reasoning_effort"}, "enable_thinking": False}
 
+    def small_cap_kwargs(self, kwargs: dict, max_new) -> dict:
+        """A cap too small for thinking and an answer runs without thinking, unless the request asks for it or for an
+        effort: a summarization request with a few thousand tokens must spend them on the summary, not on thinking."""
+        if max_new is None or max_new <= 0 or max_new > SMALL_CAP_NO_THINKING:
+            return kwargs
+        if kwargs.get("enable_thinking") is not None or "reasoning_effort" in kwargs:
+            return kwargs
+        return {**kwargs, "enable_thinking": False}
+
     def thinking_kwargs(self, kwargs: dict) -> dict:
         """The request's template kwargs, with the server's default effort when it names no effort and no thinking
         switch (a request's budget already named a level); `minimal` is thinking off for a template without that level."""
@@ -1635,6 +1647,7 @@ class Service:
         does for every request, instead of a 400. `cont` (the request's continue_final_message): see
         continuation(); a continued text goes on as text (thinking is over), a continued thinking as thinking."""
         self.embeddings.path = None
+        kwargs = self.small_cap_kwargs(kwargs, max_new)
         kwargs = self.thinking_kwargs(kwargs)
         continued = self.continuation(messages, force, cont)
         if continued == "empty":                        # nothing written yet: the answer starts as usual
