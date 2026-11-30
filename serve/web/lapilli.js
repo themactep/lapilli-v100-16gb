@@ -1415,6 +1415,7 @@ const COMPACTION = {
                                // out only if it leaves this share of the context less
   GAIN_MINI: 0.02,             // leaving the earlier thinking out is worth it from this share of the context
   RESUME_PREVU: 512,           // what a summary is expected to weigh, when choosing between the two compactions
+  RESUME_MAX: 4096,            // the summary request's output cap: the server reserves this much of the context for it
   POIDS_IMAGE: 1000,           // rough weight of an image in a kept step: its true size is only known once read
   REESSAI_MINI: 0.2,           // asking again after a compaction is offered when it frees this share of the context
   // The server's /tokenize is exact and fast (measured on the server's machine: 13 ms for 76,000 characters, 21 ms for 152,000;
@@ -1481,6 +1482,12 @@ function coupeCompaction(vue, garder, budget) {
     const p = poidsEtape(vue[debuts[debuts.length - 1 - gardes]]);
     if (budget != null && poids + p > budget) break;
     poids += p; gardes++;
+  }
+  // A last step over the share is still kept as written: summarizing it with everything before it would make a
+  // request the context cannot hold, and the summary would fail instead of leaving the step in place.
+  if (gardes === 0 && debuts.length > 1) {
+    gardes = 1;
+    poids = poidsEtape(vue[debuts[debuts.length - 1]]);
   }
   if (debuts.length - gardes < 1) return null;
   return {index: gardes > 0 ? debuts[debuts.length - gardes] : vue.length, gardes, poids};
@@ -1558,7 +1565,7 @@ function planCompaction(c, mode, arrivant = 0, messages = c && c.messages, besoi
   // filled the context; the request was refused, then the message, then its rescue)
   let tient = !!coupe;
   if (coupe && total > 0) {
-    let lu = 100 + Math.min(COMPACTION.RESUME_PREVU, total / 8);
+    let lu = 100 + COMPACTION.RESUME_MAX;       // the summary request's own cap: the server keeps this much free
     for (let i = 0; i < coupe.index; i++) lu += poidsEtape(vue[i]);
     tient = lu <= total;
   }
@@ -1689,7 +1696,8 @@ async function compacter(c, attente = null, plan = planCompaction(c, "manuel")) 
     // without thinking of its own. A compaction comes when room is short: this is the smallest request that carries
     // the conversation, and its answer is the summary alone (llama.cpp sends the chat's own options and so reuses its
     // cache; here the thinking asked changes the very start of the prompt, and what the server has read with it).
-    const corps = {model: modeleServi(), stream: true, reasoning_effort: "none",
+    const corps = {model: modeleServi(), stream: true, reasoning_effort: "none", reasoning_budget_tokens: 0,
+                   max_tokens: COMPACTION.RESUME_MAX, fit_max_tokens: true,
                    messages: [...messagesDe(source.slice(0, coupe.index), true), {role: "user", content: consigne}]};
     if (reglages.temperature != null) corps.temperature = reglages.temperature;
     if (reglages.temperature !== 0) {
