@@ -109,9 +109,11 @@ split could not be measured here.
 
 ## Warnings seen on sm_70
 
-- `mid_chain: device not covered (80 SMs, 98304 B optin smem; need 16, 101376)`: the unfused kernels run.
 - `this CPU has no AVX-512: the expert kernels run on ggml-cpu vec_dot (no AVX2)`: expected on this host; no expert
   runs on the CPU in the GPU-only mode.
+
+The fused mid-chain is not selected on sm_70: it runs only between the halves of the sm_120 hyper-connection read, so
+without that read the unfused kernels run and no warning is logged.
 
 The dense projections' tensor-core path (`dense_tc`) and its two-matrix form (`dense_tc_pair`, the GDN qkv and z in one
 launch) run on sm_70: the chunk ring stages with `cp.async` and the integer dots use `dp4a`, so the GDN qkv + z pair no

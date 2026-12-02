@@ -592,11 +592,15 @@ void MID_FN(mid_chain_init)() {
     MidDev& d = mid_dev();
     if (d.checked) return;
     d.checked = true;
+    // The mid chain runs only between the two halves of the fused hyper-connection read, on the same device gate
+    // (record_layer selects it only under dec_hc). A card without that read never reaches this path, so it is not a
+    // lost fast path and has nothing to report; on a card that has the read, a shortfall below is a real warning.
+    if (!hc_fused_supported()) return;
     int dev = 0, optin = 0, sms = 0;
     cudaGetDevice(&dev);
     cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev);
     cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev);
-    if (!hc_fused_supported() || sms < kMidMinCtas || optin < SMEM_MAX) {
+    if (sms < kMidMinCtas || optin < SMEM_MAX) {
         basalt::log::warn("basalt", "mid_chain: device not covered (%d SMs, %d B optin smem; need %d, %d): the unfused kernels run", sms, optin, kMidMinCtas, SMEM_MAX);
         return;
     }
