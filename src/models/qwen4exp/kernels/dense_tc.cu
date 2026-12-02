@@ -43,6 +43,9 @@
 #include "dense_tc_wide.cuh"
 
 namespace basalt::kernels {
+#ifndef FZ_DEV_ONLY
+static bool dense_tc_bulk_ok() noexcept;   // the host helpers below; launch() picks the sm_90 staging with it
+#endif
 namespace {
 
 template<int TYPE, int S, int MT, int KS>
@@ -172,11 +175,17 @@ DenseTcLayout layout_of(const void* w, int n_in, int n_out) {
 template<int TYPE>
 void launch(const void* w, const void* x, float* y, int n_in, int n_out, int ncols, cudaStream_t s) {
     static_assert(tile_smem_bytes<TYPE>(90 * 1024 / 32) <= 99 * 1024, "two tiles (and the codebook) fit the opt-in");
+    const bool bulk = dense_tc_bulk_ok();   // the whole-tile and one-tile paths are sm_90 only
     const DenseTcLayout l = layout_of<TYPE>(w, n_in, n_out);
-    if (l == DenseTcLayout::one) launch_one<TYPE, 24>(w, x, y, n_in, n_out, ncols, s);
-    else if (l == DenseTcLayout::tile) launch_tile<TYPE>(w, x, y, n_in, n_out, ncols, s);
-    else if (l == DenseTcLayout::split2) launch_s<TYPE, 3, 1, 2>(w, x, y, n_in, n_out, ncols, s);
-    else launch_s<TYPE, 3, 1, 1>(w, x, y, n_in, n_out, ncols, s);
+    if (bulk && l == DenseTcLayout::one) launch_one<TYPE, 24>(w, x, y, n_in, n_out, ncols, s);
+    else if (bulk && l == DenseTcLayout::tile) launch_tile<TYPE>(w, x, y, n_in, n_out, ncols, s);
+    else if (bulk && l == DenseTcLayout::split2) launch_s<TYPE, 3, 1, 2>(w, x, y, n_in, n_out, ncols, s);
+    else if (bulk) launch_s<TYPE, 3, 1, 1>(w, x, y, n_in, n_out, ncols, s);
+    else {
+        const bool few = (n_out + 15) / 16 < sm_count();
+        if (n_in % 1024 == 0 && few) launch_s<TYPE, 3, 1, 2>(w, x, y, n_in, n_out, ncols, s);
+        else launch_s<TYPE, 3, 1, 1>(w, x, y, n_in, n_out, ncols, s);
+    }
 }
 
 // the wide int8-row launch (dense_tc_wide_nb_kernel) of one matrix (m1.n_out 0) or a pair; the tree as the shape takes
@@ -224,8 +233,8 @@ void launch_wide(PairMat m0, PairMat m1, const void* x, int n_in, int ncols, cud
 bool two_ctas(int pb, int n_in) { return 2 * (128 + pb + 16 * (n_in + 16) + 1024) <= 100 * 1024; }
 // the int8-row form takes the wide launch past kMaxCols columns where its tile fits in shared memory
 bool wide_ok(int type, const void* w, const void* x, int n_in) {
-    return type == kNativeI8Row && n_in % 512 == 0 && 128 + 24 * 1024 + 16 * (n_in + 16) <= 99 * 1024 && ((uintptr_t) w & 15) == 0 &&
-           ((uintptr_t) x & 3) == 0;
+    return dense_tc_bulk_ok() && type == kNativeI8Row && n_in % 512 == 0 && 128 + 24 * 1024 + 16 * (n_in + 16) <= 99 * 1024 &&
+           ((uintptr_t) w & 15) == 0 && ((uintptr_t) x & 3) == 0;
 }
 // one matrix: the tree of the layout launch<kNativeI8Row> picks for the shape
 void launch_wide_one(const void* w, const void* x, float* y, int n_in, int n_out, int ncols, cudaStream_t s) {
@@ -242,20 +251,23 @@ void launch_wide_one(const void* w, const void* x, float* y, int n_in, int n_out
 }  // namespace
 #ifndef FZ_DEV_ONLY   // host side: another translation unit (the mid chain) takes only the device code
 
-// The dense_tc kernels only have code from sm_90 on (below it, __trap()); on an older card the "supported" functions
-// return false and the mask is 0: each caller takes its fallback.
-static bool dense_tc_device_ok() noexcept {
-    static int known[64] = {};   // per card: 0 unknown, 1 yes, 2 no
+// The chunk-ring kernels have code from sm_70 on (the integer products are emulated there with dp4a); the whole-tile and
+// one-tile paths, which stage with sm_90 bulk copies and mbarrier, only have code from sm_90 on.
+static bool major_at_least(int want) noexcept {
+    static int known[64][2] = {};   // per card and want: 0 unknown, 1 yes, 2 no
     int dev = 0;
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) { (void) cudaGetLastError(); return false; }
-    if (known[dev] == 0) {
+    const int slot = want >= 9 ? 1 : 0;
+    if (known[dev][slot] == 0) {
         int major = 0;
         const bool q = cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) == cudaSuccess;
         if (!q) (void) cudaGetLastError();
-        known[dev] = q && major >= 9 ? 1 : 2;
+        known[dev][slot] = q && major >= want ? 1 : 2;
     }
-    return known[dev] == 1;
+    return known[dev][slot] == 1;
 }
+static bool dense_tc_device_ok() noexcept { return major_at_least(7); }
+static bool dense_tc_bulk_ok() noexcept { return major_at_least(9); }
 
 bool dense_tc_supported(int t, int n_in) noexcept {
     return dense_tc_device_ok() && n_in > 0 && n_in % 512 == 0 &&
@@ -263,8 +275,9 @@ bool dense_tc_supported(int t, int n_in) noexcept {
 }
 
 bool dense_tc_supported(int t, int n_in, int n_out, const void* w) noexcept {
-    if (!dense_tc_device_ok()) return false;   // sm_90 and later only
+    if (!dense_tc_device_ok()) return false;   // sm_70 and later (IQ3_S and the int8-row form need the sm_90 paths)
     if (w == nullptr || n_out < 1 || ((uintptr_t) w & 3) != 0) return false;
+    if ((t == 21 || t == kNativeI8Row) && !dense_tc_bulk_ok()) return false;
     return dense_tc_supported(t, n_in);
 }
 
@@ -344,7 +357,7 @@ void dense_tc(int type, const void* w, const void* x, float* y, int n_in, int n_
 }
 
 bool dense_tc_pair_supported(int t0, int t1, int n_in) noexcept {
-    if (!dense_tc_device_ok()) return false;   // sm_90 and later only
+    if (!dense_tc_device_ok()) return false;   // sm_70 and later: Volta stages with cp.async, sm_90 with bulk copies
     auto ok = [&](int t) {
         return t == 12 || t == 13 || t == 14 || t == 21 || t == 23 || t == 11 || t == 42 || t == 8 || t == kNativeI8Row;
     };
@@ -436,7 +449,7 @@ void dense_tc_l2_prefetch(const void* w, size_t bytes, void* stream) {
 
 int dense_tc_pair_mask() { return g_pair; }
 
-int dense_tc_mask() { return dense_tc_device_ok() ? 29 : 0; }   // 0 below sm_90   // DEC_DTC 1 | 4 | 8 | 16 (see src/core/verify/)
+int dense_tc_mask() { return dense_tc_device_ok() ? 29 : 0; }   // 0 below sm_70   // DEC_DTC 1 | 4 | 8 | 16 (see src/core/verify/)
 
 #endif
 }  // namespace basalt::kernels

@@ -18,7 +18,7 @@
 
 namespace basalt::kernels {
 namespace {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
 // block blk of nblk; smem: smem_bytes<TYPE, S, MT, KS>() bytes, 128-byte aligned: the ring, the warp sums and, for
 // IQ3_S, the codebook
 template<int TYPE, int S, int MT, int KS>
@@ -45,7 +45,8 @@ __device__ __forceinline__ void dense_tc_block(int blk, int nblk, uint8_t* smem,
             const uintptr_t src = (uintptr_t) (w + (size_t) row * row_bytes + (size_t) c * CB);
             const uintptr_t a0 = src & ~(uintptr_t) 15;
             if (k * 16 < (int) (src - a0) + CB)
-                basalt::volta::cp_async_cg16((unsigned) __cvta_generic_to_shared(dst + r * RS + 16 * k), a0 + 16 * k);
+                basalt::volta::cp_async_cg16((unsigned) __cvta_generic_to_shared(dst + r * RS + 16 * k),
+                                             reinterpret_cast<const void*>(a0 + 16 * k));
         }
     };
     auto commit = [] { basalt::volta::cp_async_commit(); };
@@ -128,7 +129,7 @@ template<int TYPE, int S, int MT, int KS>
 __global__ void __launch_bounds__(MT * KS * 128) dense_tc_kernel(const uint8_t* __restrict__ w,
                                                                  const uint8_t* __restrict__ x, float* __restrict__ y,
                                                                  int n_in, int n_out, int ncols) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
     extern __shared__ __align__(128) uint8_t smem[];
     dense_tc_block<TYPE, S, MT, KS>((int) blockIdx.x, (int) gridDim.x, smem, w, x, y, n_in, n_out, ncols);
 #elif defined(__CUDA_ARCH__)

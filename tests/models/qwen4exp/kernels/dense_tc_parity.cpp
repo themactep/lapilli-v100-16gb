@@ -198,6 +198,13 @@ bool parity(const Case& c, cudaStream_t s) {
     cudaMemcpy(dw, w.data(), w.size(), cudaMemcpyHostToDevice);
     cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
     const auto lay = basalt::kernels::dense_tc_layout(c.type, c.n_in, c.n_out, dw);
+    // IQ3_S and the int8-row form take only the sm_90 paths: on an older card they fall back in the engine, and so here
+    if (basalt::kernels::dense_tc_supported(c.type, c.n_in) &&
+        !basalt::kernels::dense_tc_supported(c.type, c.n_in, c.n_out, dw)) {
+        std::printf("%-12s %5d x %5d  skipped: no dense_tc path for the shape on this device\n", c.name, c.n_in, c.n_out);
+        cudaFree(dw); cudaFree(xq); cudaFree(dx); cudaFree(yref); cudaFree(yt);
+        return true;
+    }
     if (!basalt::kernels::dense_tc_supported(c.type, c.n_in) ||
         !basalt::kernels::dense_tc_supported(c.type, c.n_in, c.n_out, dw) ||
         basalt::kernels::dense_tc_supported(c.type, c.n_in, c.n_out, nullptr) ||
@@ -349,6 +356,10 @@ bool parity(const Case& c, cudaStream_t s) {
 // against native_mmvq
 bool pair_parity(const Case& a, const Case& b, cudaStream_t s) {
     constexpr int TM = 40;
+    if (!basalt::kernels::dense_tc_pair_supported(a.type, b.type, a.n_in)) {
+        std::printf("pair %-10s + %-10s skipped: not supported on this device\n", a.name, b.name);
+        return true;
+    }
     std::mt19937 rng(4242u + (unsigned) a.type * 7u + (unsigned) b.type);
     const std::vector<uint8_t> wa = make_weights(a, rng), wb = make_weights(b, rng);
     std::vector<float> x((std::size_t) TM * a.n_in);
@@ -691,8 +702,8 @@ int main(int argc, char** argv) {
     int dev = 0, major = 0;
     cudaGetDevice(&dev);
     cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev);
-    if (major < 9) {
-        std::printf("dense_tc needs thread-block clusters; skipped\n");
+    if (major < 7) {
+        std::printf("dense_tc needs sm_70 or later; skipped\n");
         return 77;
     }
     cudaStream_t s;
