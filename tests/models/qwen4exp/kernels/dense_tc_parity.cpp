@@ -212,6 +212,10 @@ bool parity(const Case& c, cudaStream_t s) {
 // against native_mmvq
 bool pair_parity(const Case& a, const Case& b, cudaStream_t s) {
     constexpr int TM = 8;
+    if (!basalt::kernels::dense_tc_pair_supported(a.type, b.type, a.n_in)) {
+        std::printf("pair %-10s + %-10s skipped: not supported on this device\n", a.name, b.name);
+        return true;
+    }
     std::mt19937 rng(4242u + (unsigned) a.type * 7u + (unsigned) b.type);
     const std::vector<uint8_t> wa = make_weights(a, rng), wb = make_weights(b, rng);
     std::vector<float> x((std::size_t) TM * a.n_in);
@@ -421,8 +425,8 @@ int main(int argc, char** argv) {
     int dev = 0, major = 0;
     cudaGetDevice(&dev);
     cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev);
-    if (major < 9) {
-        std::printf("dense_tc needs thread-block clusters; skipped\n");
+    if (major < 7) {
+        std::printf("dense_tc needs sm_70 or later; skipped\n");
         return 77;
     }
     cudaStream_t s;
