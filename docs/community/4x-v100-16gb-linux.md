@@ -110,9 +110,12 @@ split could not be measured here.
 ## Warnings seen on sm_70
 
 - `mid_chain: device not covered (80 SMs, 98304 B optin smem; need 16, 101376)`: the unfused kernels run.
-- `fallback: GDN qkv + z without dense_tc_pair (types 14 / 14)` and `(types 8 / 8)`.
 - `this CPU has no AVX-512: the expert kernels run on ggml-cpu vec_dot (no AVX2)`: expected on this host; no expert
   runs on the CPU in the GPU-only mode.
+
+The dense projections' tensor-core path (`dense_tc`) and its two-matrix form (`dense_tc_pair`, the GDN qkv and z in one
+launch) run on sm_70: the chunk ring stages with `cp.async` and the integer dots use `dp4a`, so the GDN qkv + z pair no
+longer logs a fallback. The whole-tile and one-tile variants stay on sm_90; a single IQ3_S projection still falls back.
 
 ## Serving
 

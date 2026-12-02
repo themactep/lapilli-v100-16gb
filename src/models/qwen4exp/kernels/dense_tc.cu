@@ -32,6 +32,9 @@
 #include "basalt/kernels/volta_compat.cuh"
 
 namespace basalt::kernels {
+#ifndef FZ_DEV_ONLY
+static bool dense_tc_bulk_ok() noexcept;   // the host helpers below; launch() picks the sm_90 staging with it
+#endif
 namespace {
 
 constexpr int kMaxCols = 8;
@@ -62,7 +65,8 @@ __host__ __device__ constexpr int one_row_stride(int row_bytes) {
 __device__ __align__(4) int8_t dtc_iq4nl[16] = {-127, -104, -83, -65, -49, -35, -22, -10,
                                                 1,    13,   25,  38,  53,  69,  89,  113};
 
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+// The integer products are the emulated m16n8k32/k16 on Volta (dp4a); they have code from sm_70 on.
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
 __device__ __forceinline__ void mma_k32(int (&d)[4], uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t b0,
                                         uint32_t b1) {
     basalt::volta::mma_16832_s32_s8<false>(d[0], d[1], d[2], d[3], a0, a1, a2, a3, b0, b1, 0, 0, 0, 0);
@@ -350,7 +354,9 @@ __device__ __forceinline__ void half_sb_terms(float (&acc)[4], const uint8_t* co
 }
 #endif
 
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+// The chunk ring stages with 16-byte cp.async (emulated synchronously on Volta) and synchronizes with __syncthreads,
+// so it has code from sm_70 on. The whole-tile and one-tile paths below use sm_90 bulk copies and stay sm_90 only.
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
 // block blk of nblk; smem: smem_bytes<TYPE, S, MT, KS>() bytes, 128-byte aligned
 template<int TYPE, int S, int MT, int KS>
 __device__ __forceinline__ void dense_tc_block(int blk, int nblk, uint8_t* smem, const uint8_t* __restrict__ w,
@@ -376,7 +382,8 @@ __device__ __forceinline__ void dense_tc_block(int blk, int nblk, uint8_t* smem,
             const uintptr_t src = (uintptr_t) (w + (size_t) row * row_bytes + (size_t) c * CB);
             const uintptr_t a0 = src & ~(uintptr_t) 15;
             if (k * 16 < (int) (src - a0) + CB)
-                basalt::volta::cp_async_cg16((unsigned) __cvta_generic_to_shared(dst + r * RS + 16 * k), a0 + 16 * k);
+                basalt::volta::cp_async_cg16((unsigned) __cvta_generic_to_shared(dst + r * RS + 16 * k),
+                                             reinterpret_cast<const void*>(a0 + 16 * k));
         }
     };
     auto commit = [] { basalt::volta::cp_async_commit(); };
@@ -452,7 +459,7 @@ template<int TYPE, int S, int MT, int KS>
 __global__ void __launch_bounds__(MT * KS * 128) dense_tc_kernel(const uint8_t* __restrict__ w,
                                                                  const uint8_t* __restrict__ x, float* __restrict__ y,
                                                                  int n_in, int n_out, int ncols) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
     extern __shared__ __align__(128) uint8_t smem[];
     dense_tc_block<TYPE, S, MT, KS>((int) blockIdx.x, (int) gridDim.x, smem, w, x, y, n_in, n_out, ncols);
 #elif defined(__CUDA_ARCH__)
@@ -738,7 +745,7 @@ __host__ __device__ constexpr int pair_sb(int type) {
     if constexpr (LQ) return sb_bytes_lq(type);
     else return sb_bytes(type);
 }
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
 template<int TYPE>
 __device__ __forceinline__ void pair_terms(float (&acc)[4], const uint8_t* rowA, const uint8_t* rowB, int wp, int hb,
                                            int n, int g, int t, const uint8_t* __restrict__ x, int nb32, int nchunk,
@@ -848,17 +855,30 @@ __device__ __forceinline__ void dense_tc_pair_block(int blk, int nblk, uint8_t* 
         const int rows = min(16, m.n_out - lt * 16);
         const uint32_t bytes = (uint32_t) ((rows * row_bytes + 15) & ~15);
         const uint32_t sb = (uint32_t) __cvta_generic_to_shared(slots + (size_t) (i & 1) * slot_bytes);
+#if defined(BASALT_VOLTA_ASM)
+        // Volta: cp.async is a synchronous 16-byte copy, so the whole tile is staged cooperatively here.
+        const uint8_t* src = m.w + (size_t) lt * 16 * row_bytes;
+        for (uint32_t o = (uint32_t) tid * 16u; o < bytes; o += 256u * 16u)
+            basalt::volta::cp_async_cg16(sb + o, src + o);
+        basalt::volta::cp_async_commit();
+#else
         const uint32_t bb = (uint32_t) __cvta_generic_to_shared(bar + (i & 1));
         asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(bb), "r"(bytes) : "memory");
         asm volatile("cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
                      ::"r"(sb), "l"(m.w + (size_t) lt * 16 * row_bytes), "r"(bytes), "r"(bb) : "memory");
+#endif
     };
+#if defined(BASALT_VOLTA_ASM)
+    (void) bar;
+    for (int i = 0; i < 2 && i < mine; ++i) issue(i);
+#else
     if (tid == 0) {
         for (int q = 0; q < 2; ++q)
             asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;" ::"r"((uint32_t) __cvta_generic_to_shared(bar + q)));
         asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
             for (int i = 0; i < 2 && i < mine; ++i) issue(i);
     }
+#endif
     __syncthreads();
     pdl_wait();
     XFrag xs[3];
@@ -873,6 +893,7 @@ __device__ __forceinline__ void dense_tc_pair_block(int blk, int nblk, uint8_t* 
         const PairMat& m = second ? m1 : m0;
         const int row0 = (second ? tile - nt0 : tile) * 16;
         const int row_bytes = (n_in / 256) * pair_sb<LQ>(m.type);
+#if !defined(BASALT_VOLTA_ASM)
         {
             uint32_t done = 0;
             const uint32_t bb = (uint32_t) __cvta_generic_to_shared(bar + (i & 1)), par = (uint32_t) (i >> 1) & 1u;
@@ -881,6 +902,7 @@ __device__ __forceinline__ void dense_tc_pair_block(int blk, int nblk, uint8_t* 
                              " selp.u32 %0, 1, 0, p;\n}" : "=r"(done) : "r"(bb), "r"(par) : "memory");
             } while (!done);
         }
+#endif
         const uint8_t* slot = slots + (size_t) (i & 1) * slot_bytes;
         const uint8_t* rowA = slot + g * row_bytes;
         const uint8_t* rowB = slot + (g + 8) * row_bytes;
@@ -932,10 +954,14 @@ __device__ __forceinline__ void dense_tc_pair_block(int blk, int nblk, uint8_t* 
         rw[(g + 8) * kMaxCols + 2 * t + 1] = acc[3];
         if (i == mine - 1) pdl_launch_dependents();
         __syncthreads();   // the slot is read and the warp sums are in
+#if defined(BASALT_VOLTA_ASM)
+        if (i + 2 < mine) issue(i + 2);
+#else
         if (tid == 0 && i + 2 < mine) {
             asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
             issue(i + 2);
         }
+#endif
         if (tid < 16 * kMaxCols) {
             const int row = tid / kMaxCols, col = tid % kMaxCols;
             if (col < ncols && row0 + row < m.n_out) {
@@ -954,7 +980,7 @@ __device__ __forceinline__ void dense_tc_pair_block(int blk, int nblk, uint8_t* 
 template<bool XR, bool DB, bool LQ>
 __global__ void __launch_bounds__(256) dense_tc_pair_kernel(PairMat m0, PairMat m1, const uint8_t* __restrict__ x,
                                                             int n_in, int ncols) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
     extern __shared__ __align__(128) uint8_t smem[];
     dense_tc_pair_block<XR, DB, LQ>((int) blockIdx.x, (int) gridDim.x, smem, m0, m1, x, n_in, ncols);
 #elif defined(__CUDA_ARCH__)
@@ -1089,17 +1115,23 @@ DenseTcLayout layout_of(const void* w, int n_in, int n_out) {
 
 template<int TYPE>
 void launch(const void* w, const void* x, float* y, int n_in, int n_out, int ncols, cudaStream_t s) {
+    const bool bulk = dense_tc_bulk_ok();   // the whole-tile and one-tile paths are sm_90 only
     const DenseTcLayout l = layout_of<TYPE>(w, n_in, n_out);
-    if (l == DenseTcLayout::one) {
+    if (bulk && l == DenseTcLayout::one) {
         launch_one<TYPE, 24>(w, x, y, n_in, n_out, ncols, s);
         return;
     }
     if constexpr (TYPE == 21) {
+        // dense_tc_supported keeps IQ3_S from reaching here below sm_90
         basalt::log::error("basalt", "dense_tc: IQ3_S n_in %d n_out %d needs the one-tile path", n_in, n_out);
         std::exit(1);
-    } else {
+    } else if (bulk) {
         if (l == DenseTcLayout::tile) launch_tile<TYPE>(w, x, y, n_in, n_out, ncols, s);
         else if (l == DenseTcLayout::split2) launch_s<TYPE, 3, 1, 2>(w, x, y, n_in, n_out, ncols, s);
+        else launch_s<TYPE, 3, 1, 1>(w, x, y, n_in, n_out, ncols, s);
+    } else {
+        const bool few = (n_out + 15) / 16 < sm_count();
+        if (n_in % 1024 == 0 && few) launch_s<TYPE, 3, 1, 2>(w, x, y, n_in, n_out, ncols, s);
         else launch_s<TYPE, 3, 1, 1>(w, x, y, n_in, n_out, ncols, s);
     }
 }
@@ -1108,28 +1140,31 @@ void launch(const void* w, const void* x, float* y, int n_in, int n_out, int nco
 }  // namespace
 #ifndef FZ_DEV_ONLY   // host side: another translation unit (the mid chain) takes only the device code
 
-// The dense_tc kernels only have code from sm_90 on (below it, __trap()); on an older card the "supported" functions
-// return false and the mask is 0: each caller takes its fallback.
-static bool dense_tc_device_ok() noexcept {
-    static int known[64] = {};   // per card: 0 unknown, 1 yes, 2 no
+// The chunk-ring kernels have code from sm_70 on (the integer products are emulated there with dp4a); the whole-tile and
+// one-tile paths, which stage with sm_90 bulk copies and mbarrier, only have code from sm_90 on.
+static bool major_at_least(int want) noexcept {
+    static int known[64][2] = {};   // per card and want: 0 unknown, 1 yes, 2 no
     int dev = 0;
     if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= 64) { (void) cudaGetLastError(); return false; }
-    if (known[dev] == 0) {
+    const int slot = want >= 9 ? 1 : 0;
+    if (known[dev][slot] == 0) {
         int major = 0;
         const bool q = cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) == cudaSuccess;
         if (!q) (void) cudaGetLastError();
-        known[dev] = q && major >= 9 ? 1 : 2;
+        known[dev][slot] = q && major >= want ? 1 : 2;
     }
-    return known[dev] == 1;
+    return known[dev][slot] == 1;
 }
+static bool dense_tc_device_ok() noexcept { return major_at_least(7); }
+static bool dense_tc_bulk_ok() noexcept { return major_at_least(9); }
 
 bool dense_tc_supported(int t, int n_in) noexcept {
     return dense_tc_device_ok() && n_in > 0 && n_in % 512 == 0 && (t == 12 || t == 13 || t == 14 || t == 23 || t == 11 || t == 42 || t == 8);
 }
 
 bool dense_tc_supported(int t, int n_in, int n_out, const void* w) noexcept {
-    if (!dense_tc_device_ok()) return false;   // sm_90 and later only
-    if (t == 21) return n_in > 0 && n_in % 512 == 0 && n_out > 0 && one_ok<21>(w, n_in, n_out);
+    if (!dense_tc_device_ok()) return false;   // sm_70 and later (IQ3_S needs the sm_90 one-tile path)
+    if (t == 21) return dense_tc_bulk_ok() && n_in > 0 && n_in % 512 == 0 && n_out > 0 && one_ok<21>(w, n_in, n_out);
     return dense_tc_supported(t, n_in);
 }
 
@@ -1186,7 +1221,7 @@ void dense_tc(int type, const void* w, const void* x, float* y, int n_in, int n_
 }
 
 bool dense_tc_pair_supported(int t0, int t1, int n_in) noexcept {
-    if (!dense_tc_device_ok()) return false;   // sm_90 and later only
+    if (!dense_tc_device_ok()) return false;   // sm_70 and later: Volta stages with cp.async, sm_90 with bulk copies
     auto ok = [&](int t) { return t == 12 || t == 13 || t == 14 || t == 21 || t == 23 || t == 11 || t == 42 || t == 8; };
     if (!ok(t0) || !ok(t1) || n_in <= 0 || n_in % 512 != 0) return false;
     const int tb = 16 * (n_in / 256) * std::max(sb_bytes_lq(t0), sb_bytes_lq(t1));
@@ -1255,7 +1290,7 @@ void dense_tc_l2_prefetch(const void* w, size_t bytes, void* stream) {
 
 int dense_tc_pair_mask() { return g_pair; }
 
-int dense_tc_mask() { return dense_tc_device_ok() ? 29 : 0; }   // 0 below sm_90   // DEC_DTC 1 | 4 | 8 | 16 (see src/core/verify/)
+int dense_tc_mask() { return dense_tc_device_ok() ? 29 : 0; }   // 0 below sm_70   // DEC_DTC 1 | 4 | 8 | 16 (see src/core/verify/)
 
 #endif
 }  // namespace basalt::kernels
