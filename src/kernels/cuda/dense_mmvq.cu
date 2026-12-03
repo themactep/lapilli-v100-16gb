@@ -87,7 +87,7 @@ constexpr int kChunkBytes = kDenseChunk + kDenseChunk / 32 * 2;   // 544
 // activation bytes and scale of column 0 (column c at + c kChunkBytes); iteration i is the calls k = lane + 32 i.
 template<int TY> struct Dense;
 template<> struct Dense<kNvfp4> {   // Fmt<40>: one call per 16-value sub-block; an iteration = one chunk
-    [[maybe_unused]] static constexpr int qk = 64, ipb = 4, step = 1, iters_per_chunk = 1;
+    static constexpr int ipb = 4, step = 1, iters_per_chunk = 1;
     struct W { int2 v[2]; float d4; };
     struct A { int4 q; float d8; };
     __device__ static W load(const uint8_t* __restrict__ row, int kbx, int iqs) {
@@ -122,7 +122,7 @@ template<> struct Dense<kNvfp4> {   // Fmt<40>: one call per 16-value sub-block;
     }
 };
 template<> struct Dense<kQ8_0> {   // Fmt<8>: VDR 2, one call per 8 values; two iterations = one chunk
-    [[maybe_unused]] static constexpr int qk = 32, ipb = 4, step = 2, iters_per_chunk = 2;
+    static constexpr int ipb = 4, step = 2, iters_per_chunk = 2;
     struct W { int q[2]; float d; };
     struct A { int2 q; float d8; };
     __device__ static W load(const uint8_t* __restrict__ row, int kbx, int iqs) {
