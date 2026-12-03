@@ -492,7 +492,7 @@ def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
                   prefill_assistant=getattr(a, "prefill_assistant", True),
                   grammar_engine=bool(a.mock_engine or has_grammar), dialect=dialect,
                   video_max_tokens=a.video_max_tokens or dialect.video_max_tokens or VIDEO_MAX_TOKENS,
-                  more_samplers=more_samplers, gbnf_grammar=gbnf_grammar)
+                  more_samplers=more_samplers, gbnf_grammar=gbnf_grammar, small_cap_no_thinking=True)
     svc.logs = logs
     svc.page_settings = cfg.get("page_settings")      # (Lapilli) what the page's Engine settings show and change
     svc.idle_unload_s = a.idle_unload or 0

@@ -164,7 +164,7 @@ class Service:
                  vision: Vision | None = None, sampling_defaults: dict | None = None,
                  fit_max_tokens: bool = False, grammar: bool = GRAMMAR_DEFAULT, grammar_engine: bool = True,
                  dialect: Dialect | None = None, video_max_tokens: int = VIDEO_MAX_TOKENS, prefill_assistant: bool = True,
-                 more_samplers: bool = False, gbnf_grammar: bool = False):
+                 more_samplers: bool = False, gbnf_grammar: bool = False, small_cap_no_thinking: bool = False):
         self.engine, self.model, self.vision = engine, model_name, vision
         # the tokenizer and the chat template may be `Lazy`: built by the first request that needs one (a start with
         # many models builds none), and so are the control texts read from the tokenizer
@@ -174,6 +174,9 @@ class Service:
         self.prefill_assistant = prefill_assistant
         self.dialect = dialect or dialect_for(None)      # how this model's prompts and replies are written
         self.fit_max_tokens = fit_max_tokens          # clamp the output cap instead of a 400
+        # A serving policy (serve/server.py), not a Service default: an auto-compaction with a few-thousand-token cap
+        # spends it on the summary, while direct library use keeps the template's thinking default.
+        self.small_cap_no_thinking = small_cap_no_thinking
         self.video_max_tokens = video_max_tokens      # one video's merged tokens over all its groups
         self.grammar = grammar                        # the `grammar` option: every tool or JSON request gets one
         self.grammar_engine = grammar_engine          # the engine understands the request key
@@ -1647,7 +1650,8 @@ class Service:
         does for every request, instead of a 400. `cont` (the request's continue_final_message): see
         continuation(); a continued text goes on as text (thinking is over), a continued thinking as thinking."""
         self.embeddings.path = None
-        kwargs = self.small_cap_kwargs(kwargs, max_new)
+        if self.small_cap_no_thinking:
+            kwargs = self.small_cap_kwargs(kwargs, max_new)
         kwargs = self.thinking_kwargs(kwargs)
         continued = self.continuation(messages, force, cont)
         if continued == "empty":                        # nothing written yet: the answer starts as usual
