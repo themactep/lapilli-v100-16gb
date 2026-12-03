@@ -295,7 +295,8 @@ class ServicePrompt:
         does for every request, instead of a 400. `cont` (the request's continue_final_message): see
         continuation(); a continued text goes on as text (thinking is over), a continued thinking as thinking."""
         self.embeddings.path = None
-        kwargs = self.small_cap_kwargs(kwargs, max_new)
+        if self.small_cap_no_thinking:
+            kwargs = self.small_cap_kwargs(kwargs, max_new)
         kwargs = self.thinking_kwargs(kwargs)
         continued = self.continuation(messages, force, cont)
         if continued == "empty":                        # nothing written yet: the answer starts as usual
