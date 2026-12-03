@@ -100,7 +100,7 @@ int main() {
     float* xn_ref = nullptr; float* xn_new = nullptr;
     cudaMalloc(&xn_ref, (size_t) MAXT * H * 4);
     cudaMalloc(&xn_new, (size_t) MAXT * H * 4);
-    const size_t qb_h = k::dense_q8_bytes(H, MAXT), qb_ff = k::dense_q8_bytes(FF, MAXT);
+    const size_t qb_ff = k::dense_q8_bytes(FF, MAXT);
     void *q_ref, *q_new;
     cudaMalloc(&q_ref, qb_ff);
     cudaMalloc(&q_new, qb_ff);
