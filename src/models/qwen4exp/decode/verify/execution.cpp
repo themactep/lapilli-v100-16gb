@@ -349,7 +349,7 @@ int Verifier::serve_poll(PoolMultiFn pool, void* user, std::string& err) {
         }
         if (const int dly = cpu_delay_us(); dly > 0) {   // CPU sensitivity diagnostic (BASALT_CPU_DELAY_US)
             const Clock::time_point td = Clock::now();
-            while (Clock::now() - td < std::chrono::microseconds(dly)) _mm_pause();
+            while (Clock::now() - td < std::chrono::microseconds(dly)) basalt::platform::cpu_relax();
         }
         *flag = want;
         if (dm_ != nullptr && dm_->warm != nullptr && l + 1 < le_) {   // the next layer's warm-up

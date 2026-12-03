@@ -32,6 +32,10 @@ endforeach()
 # sm_120a alone, as CUDA 12.8 and 12.9 did before v0.13, the V100 found no image of them ("no kernel image").
 set(BASALT_CUDA_ARCH_A "70")
 add_compile_definitions(BASALT_CUDA_CC=${BASALT_CUDA_CC})
+# The dp4a MMQ path is sm_70-only (mmq.cuh); every other build takes the emulated mma path.
+if(NOT BASALT_CUDA_CC STREQUAL "70")
+  add_compile_definitions(BASALT_MMQ_DP4A=0)
+endif()
 if(BASALT_ARM64)
   include(${CMAKE_CURRENT_LIST_DIR}/arm64.cmake)
   basalt_arm64_global_flags()
