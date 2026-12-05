@@ -22,8 +22,9 @@ of this list, never an address.
 * "settings": the measured command line as a config entry (the v0.7 session of seven models); "needs": the cards and the
   RAM it was measured with (a 96 GB machine shows about 90 GiB).
 * "settings_16gb"/"needs_16gb": the same pack on cards too small for the measured layout (four 16 GB V100s here): a
-  two-card split for the dense packs, a four-card peer for the sparse ones. They apply only when the machine has no 32 GB
-  card; the measured "settings"/"needs" stay the default."""
+  two-card split for the dense packs and for the routed-expert Qwen3.6-35B-A3B, a four-card peer for the sparse packs
+  that keep their experts in RAM. They apply only when the machine has no 32 GB card; the measured
+  "settings"/"needs" stay the default."""
 
 HF = "https://huggingface.co/{repo}/resolve/{rev}/{path}"
 
@@ -84,8 +85,17 @@ MODELS = {
             "gpus": 1,
             "ram_gib": 0
         },
+        "needs_16gb": {
+            "gpus": 2,
+            "ram_gib": 0
+        },
         "settings": {
             "gpu": "0"
+        },
+        "settings_16gb": {
+            "gpu": "0,1",
+            "gpu-mode": "split",
+            "kv": "int8",
         },
         "licenses": [
             "apache-2.0"
