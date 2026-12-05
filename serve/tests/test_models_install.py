@@ -217,6 +217,15 @@ class CatalogTest(unittest.TestCase):
                          "The 16 GB layout wants four 16 GB V100s; this server sees two such cards.")
         self.assertEqual(M.short_of_cards(flash, {**four16, "gpus": four16["gpus"][:2]}),
                          "the 16 GB layout names four cards; this server sees two")
+        moe35 = C.MODELS["qwen3.6-35b-a3b"]
+        self.assertTrue(M._16gb_machine(moe35, four16))
+        self.assertEqual(M.settings_for(moe35, four16), {"gpu": "0,1", "gpu-mode": "split", "kv": "int8"})
+        self.assertEqual(M.needs_for(moe35, four16)["gpus"], 2)
+        self.assertFalse(M._16gb_machine(moe35, two32))
+        self.assertIs(M.settings_for(moe35, two32), moe35["settings"])
+        self.assertIsNone(M.fits(moe35, {**four16, "gpus": four16["gpus"][:2]}))
+        self.assertEqual(M.short_of_cards(moe35, {**four16, "gpus": four16["gpus"][:1]}),
+                         "the 16 GB layout names two cards; this server sees one")
         self.assertFalse(M._16gb_machine(C.MODELS["gemma-4-26b-a4b"], four16))
 
     def test_the_french_page_translates_every_description(self):
