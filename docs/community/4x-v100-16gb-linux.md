@@ -1,8 +1,9 @@
 # Four V100 16 GB on Linux: Flash-Next, 16 GB sizing and Volta P2P
 
 Measured on four Tesla V100-SXM2 16 GB cards with a native sm_70 build. The machine has 121 GiB of RAM. Its CPU is
-an Intel Xeon E5-2697 v2, which has AVX but no AVX2, so the engine runs in its GPU-only expert mode (see below).
-The pack is `Qwen3.8-FN-UD-IQ3_XXS.basalt` from `jesdga/Qwen3.8-Flash-Next-Basalt` (87.6 GB, 51.7 GiB loaded).
+an Intel Xeon E5-2697 v2, which has AVX but no AVX2; the AVX1 expert dots below compute a RAM expert when a pack spills
+to the host. The measured pack is `Qwen3.8-FN-UD-IQ3_XXS.basalt` from `jesdga/Qwen3.8-Flash-Next-Basalt` (87.6 GB,
+51.7 GiB loaded); the 16 GB catalog layouts cover the newer packs.
 
 ## The machine
 
@@ -22,7 +23,7 @@ The pack is `Qwen3.8-FN-UD-IQ3_XXS.basalt` from `jesdga/Qwen3.8-Flash-Next-Basal
 CC=gcc-14 CXX=g++-14 cmake -S . -B build70 \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=70 \
   -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-14 \
-  -DBUILD_TESTING=ON -DBASALT_MODELS="qwen4exp;qwen35"
+  -DBUILD_TESTING=ON -DBASALT_MODELS="qwen4exp;deepseek41;qwen35;hy4flash;inkling2;gemma4"
 cmake --build build70 -j24
 ```
 
@@ -49,8 +50,8 @@ All 24,576 routed experts stay on the GPUs (the 1K run; the other prompts move a
 | Peer GPU 3 | 7,755 | 14.8 GiB |
 
 The log line that confirms it is `GPU-only experts: all 24576 are on the GPUs`. The cache is smaller than on one card
-because CUDA0 keeps its 4,096-token prompt buffers beside the cache instead of borrowing them: on a GPU-only run a
-borrowed slot would hold no expert and no CPU could compute it. `--peer-exclusive` takes one tier card, so it is not
+because CUDA0 keeps its 4,096-token prompt buffers beside the cache instead of borrowing them: on this pack every
+expert stays on the cards, so a borrowed slot would hold none. `--peer-exclusive` takes one tier card, so it is not
 used at four.
 
 ## Results
@@ -90,27 +91,22 @@ The peer copies are not the bottleneck at this expert layout.
 
 ## A CPU without AVX2
 
-The engine's CPU expert kernels need AVX2, and this host has none. Instead of refusing, the start keeps every expert
-on a GPU and refuses only if the cards cannot hold all of them:
+The AVX1 traits table covers the expert formats these packs use: NVFP4 and Q8_0, Q4_K/Q5_K/Q5_1, and IQ2_XXS/IQ2_XS/
+IQ1_M. The K-quant and IQ2/IQ1 rows use the reference dequantizers, so they are correct but slow; the `iq128` kernels
+cover IQ3/IQ4/Q2_0. This host can therefore compute an expert in RAM, which the 16 GB layouts below rely on. The old
+GPU-only refusal is gone for an AVX1 CPU; the placement check still stops the start if the layout names more cards
+than the server sees.
 
-- the CPU pool is never given an expert (`--prefill-cpu-share` becomes 0, the adaptive tier stays off);
-- the prompt path keeps its own 4,096-token buffers, so a prompt never lends cache slots;
-- the elastic KV is off, so the KV cannot take an expert's cache slot;
-- the placement check stops the start with the count of experts that fit if one would have to run on the CPU.
+## Dense models
 
-One card cannot hold the 24,576 experts of this pack on a 16 GB card. Four can. The mode is automatic; there is no
-extra flag.
-
-## Not run: dense models
-
-The available Qwen3.8-27B pack is NVFP4 and runs on the sm_120a tensor-core kernels. On a V100 it stops at
-`window gemm: occupancy: no kernel image is available for execution on the device`, so the two-card dense layer
-split could not be measured here.
+The dense 27B packs now run on V100: the sm_70 build keeps their dense NVFP4 `window_gemm` kernels, and the two-card
+layer split holds Qwen3.8-27B, Inkling and DaisyRose across two 16 GB cards. The split is a catalog variant
+(`settings_16gb`) and is selected only when the machine has no 32 GB card; the measured 32 GB settings stay the default.
 
 ## Warnings seen on sm_70
 
-- `this CPU has no AVX-512: the expert kernels run on ggml-cpu vec_dot (no AVX2)`: expected on this host; no expert
-  runs on the CPU in the GPU-only mode.
+- `this CPU has no AVX-512: the expert kernels run on ggml-cpu vec_dot (no AVX2)`: expected on this host. The AVX1
+  traits table is the vec_dot those rows use; the dedicated AVX2 kernels are skipped.
 
 The fused mid-chain is not selected on sm_70: it runs only between the halves of the sm_120 hyper-connection read, so
 without that read the unfused kernels run and no warning is logged.
@@ -118,6 +114,22 @@ without that read the unfused kernels run and no warning is logged.
 The dense projections' tensor-core path (`dense_tc`) and its two-matrix form (`dense_tc_pair`, the GDN qkv and z in one
 launch) run on sm_70: the chunk ring stages with `cp.async` and the integer dots use `dp4a`, so the GDN qkv + z pair no
 longer logs a fallback. The whole-tile and one-tile variants stay on sm_90; a single IQ3_S projection still falls back.
+
+## 16 GB catalog layouts
+
+The measured settings stay the default. A machine with only 16 GB cards takes `settings_16gb`/`needs_16gb` from
+`serve/models_catalog.py`; a machine with any 32 GB card keeps the measured layout.
+
+| Model | 16 GB layout | Short-prompt decode |
+| --- | --- | ---: |
+| Qwen3.8-27B, Inkling, DaisyRose | two-card split (`gpu 0,1`) | 10.8 / 26.2 / 11.9 tok/s |
+| Flash-Next Q4_K_XL | four-card peer, mmap experts | 1.8 tok/s |
+| Hy4-flash | four-card peer, 16 GiB RAM floor | 3.0 tok/s |
+| DeepSeek-V4.1-Flash Coder | four-card peer | 2.3 tok/s |
+| Gemma 4 26B A4B | one card, RAM experts | 14.2 tok/s |
+
+These are one short prompt each, not benchmarks; the 32 GB measured results for Flash-Next are the table under
+[Results](#results).
 
 ## Serving
 
