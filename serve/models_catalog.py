@@ -23,7 +23,10 @@ of this list, never an address.
   {pack:MODEL} the installed pack of another model of this list ("uses": installed first when it is missing), {undo} a new
   folder for what the step could undo.
 * "settings": the measured command line as a config entry (the v0.7 session of seven models); "needs": the cards and the
-  RAM it was measured with (a 96 GB machine shows about 90 GiB)."""
+  RAM it was measured with (a 96 GB machine shows about 90 GiB).
+* "settings_16gb"/"needs_16gb": the same pack on cards too small for the measured layout (four 16 GB V100s here): a
+  two-card split for the dense packs, a four-card peer for the sparse ones. They apply only when the machine has no 32 GB
+  card; the measured "settings"/"needs" stay the default."""
 
 HF = "https://huggingface.co/{repo}/resolve/{rev}/{path}"
 
@@ -48,9 +51,18 @@ MODELS = {
             "gpus": 1,
             "ram_gib": 0
         },
+        "needs_16gb": {
+            "gpus": 2,
+            "ram_gib": 0
+        },
         "settings": {
             "gpu": "0",
-            "kv": "int8"
+            "kv": "int8",
+        },
+        "settings_16gb": {
+            "gpu": "0,1",
+            "gpu-mode": "split",
+            "kv": "int8",
         },
         "licenses": [
             "apache-2.0"
@@ -275,10 +287,20 @@ MODELS = {
             "gpus": 1,
             "ram_gib": 0
         },
+        "needs_16gb": {
+            "gpus": 2,
+            "ram_gib": 0
+        },
         "settings": {
             "gpu": "0",
             "kv": "fp16",
-            "vram-reserve-mib": 700
+            "vram-reserve-mib": 700,
+        },
+        "settings_16gb": {
+            "gpu": "0,1",
+            "gpu-mode": "split",
+            "kv": "fp16",
+            "vram-reserve-mib": 700,
         },
         "licenses": [
             "apache-2.0"
@@ -586,9 +608,18 @@ MODELS = {
             "gpus": 1,
             "ram_gib": 0
         },
+        "needs_16gb": {
+            "gpus": 2,
+            "ram_gib": 0
+        },
         "settings": {
             "gpu": "0",
-            "kv": "int8"
+            "kv": "int8",
+        },
+        "settings_16gb": {
+            "gpu": "0,1",
+            "gpu-mode": "split",
+            "kv": "int8",
         },
         "licenses": [
             "apache-2.0"
@@ -613,6 +644,10 @@ MODELS = {
             "gpus": 2,
             "ram_gib": 90
         },
+        "needs_16gb": {
+            "gpus": 4,
+            "ram_gib": 90
+        },
         "settings": {
             "gpu": "0,1",
             "kv": "int8",
@@ -620,7 +655,15 @@ MODELS = {
             "resident-experts": True,
             "peer-exclusive": True,
             "vram-reserve-mib": 700,
-            "ram-reserve-mib": 16384
+            "ram-reserve-mib": 16384,
+        },
+        "settings_16gb": {
+            "gpu": "0,1,2,3",
+            "gpu-mode": "peer",
+            "kv": "int8",
+            "mmap-experts": True,
+            "vram-reserve-mib": 700,
+            "ram-reserve-mib": 16384,
         },
         "licenses": [
             "qwen-community-fn"
@@ -709,6 +752,10 @@ MODELS = {
             "gpus": 2,
             "ram_gib": 90
         },
+        "needs_16gb": {
+            "gpus": 4,
+            "ram_gib": 90
+        },
         "settings": {
             "gpu": "0,1",
             "kv": "int8",
@@ -716,7 +763,15 @@ MODELS = {
             "resident-experts": True,
             "peer-exclusive": True,
             "vram-reserve-mib": 700,
-            "ram-reserve-mib": 16384
+            "ram-reserve-mib": 16384,
+        },
+        "settings_16gb": {
+            "gpu": "0,1,2,3",
+            "gpu-mode": "peer",
+            "kv": "int8",
+            "mmap-experts": True,
+            "vram-reserve-mib": 700,
+            "ram-reserve-mib": 16384,
         },
         "licenses": [
             "qwen-community-tinfield"
@@ -832,11 +887,22 @@ MODELS = {
             "gpus": 2,
             "ram_gib": 90
         },
+        "needs_16gb": {
+            "gpus": 4,
+            "ram_gib": 90
+        },
         "settings": {
             "gpu": "0,1",
             "kv": "fp16",
             "vram-reserve-mib": 700,
-            "ram-reserve-mib": 20480
+            "ram-reserve-mib": 20480,
+        },
+        "settings_16gb": {
+            "gpu": "0,1,2,3",
+            "gpu-mode": "peer",
+            "kv": "fp16",
+            "vram-reserve-mib": 700,
+            "ram-reserve-mib": 20480,
         },
         "licenses": [
             "mit"
@@ -861,11 +927,22 @@ MODELS = {
             "gpus": 2,
             "ram_gib": 90
         },
+        "needs_16gb": {
+            "gpus": 4,
+            "ram_gib": 90
+        },
         "settings": {
             "gpu": "0,1",
             "kv": "fp16",
             "vram-reserve-mib": 856,
-            "ram-reserve-mib": 10240
+            "ram-reserve-mib": 10240,
+        },
+        "settings_16gb": {
+            "gpu": "0,1,2,3",
+            "gpu-mode": "peer",
+            "kv": "fp16",
+            "vram-reserve-mib": 700,
+            "ram-reserve-mib": 16384,
         },
         "licenses": [
             "tencent-hy"
