@@ -192,6 +192,32 @@ class CatalogTest(unittest.TestCase):
                 cfg = config_from_raw({"version": 2, "models": [{"model": "/x/" + (m["pack"] or {"name": "p.basalt"})["name"],
                                                                  "alias": k, **m["settings"]}]}, Path("/x"), ap)
                 self.assertEqual(len(cfg.models), 1)
+                if "settings_16gb" in m:
+                    self.assertIn("needs_16gb", m)
+                    cfg16 = config_from_raw({"version": 2, "models": [{"model": "/x/" + (m["pack"] or {"name": "p.basalt"})["name"],
+                                                                       "alias": k, **m["settings_16gb"]}]}, Path("/x"), ap)
+                    self.assertEqual(len(cfg16.models), 1)
+
+    def test_16gb_layout_is_a_variant(self):
+        four16 = {"gpus": [{"index": i, "uuid": f"GPU-{i}", "name": "Tesla V100-SXM2-16GB", "mib": 16384}
+                           for i in range(4)], "known": True, "ram_total": 121 << 30}
+        two32 = {"gpus": [{"index": i, "uuid": f"GPU-{i}", "name": "Tesla V100-SXM2-32GB", "mib": 32768}
+                          for i in range(2)], "known": True, "ram_total": 96 << 30}
+        not_read = {"gpus": [], "known": False, "ram_total": None}
+        flash = C.MODELS["flash-next"]
+        self.assertTrue(M._16gb_machine(flash, four16))
+        self.assertIs(M.settings_for(flash, four16), flash["settings_16gb"])
+        self.assertIs(M.needs_for(flash, four16), flash["needs_16gb"])
+        self.assertFalse(M._16gb_machine(flash, two32))
+        self.assertIs(M.settings_for(flash, two32), flash["settings"])
+        self.assertIs(M.needs_for(flash, two32), flash["needs"])
+        self.assertFalse(M._16gb_machine(flash, not_read))
+        self.assertIsNone(M.fits(flash, four16))
+        self.assertEqual(M.fits(flash, {**four16, "gpus": four16["gpus"][:2]}),
+                         "The 16 GB layout wants four 16 GB V100s; this server sees two such cards.")
+        self.assertEqual(M.short_of_cards(flash, {**four16, "gpus": four16["gpus"][:2]}),
+                         "the 16 GB layout names four cards; this server sees two")
+        self.assertFalse(M._16gb_machine(C.MODELS["gemma-4-26b-a4b"], four16))
 
     def test_the_french_page_translates_every_description(self):
         """(Lapilli) The French page (serve/web/lapilli-langue.js) has the French text of each description of the catalog: two

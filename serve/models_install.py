@@ -94,7 +94,7 @@ class Pace:
 
 
 _machine: dict | None = None
-WORDS = {0: "no", 1: "one", 2: "two"}
+WORDS = {0: "no", 1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}
 
 
 def visible_cards(smi: list[dict], env: str | None) -> list[dict]:
@@ -141,24 +141,53 @@ def machine() -> dict:
     return _machine
 
 
+def _16gb_machine(model: dict, m: dict) -> bool:
+    """Whether the pack has a 16 GB layout and this machine has a 16 GB card but no 32 GB card. A machine with a 32 GB
+    card keeps the measured layout; the 16 GB one complements it, never replaces it."""
+    if "settings_16gb" not in model or "needs_16gb" not in model or not m.get("known"):
+        return False
+    cards = m.get("gpus") or []
+    return (not any(g.get("mib", 0) >= 30000 for g in cards)
+            and any(14000 <= g.get("mib", 0) < 30000 for g in cards))
+
+
+def settings_for(model: dict, m: dict) -> dict:
+    """The measured settings, or the 16 GB layout when only small cards are present."""
+    return model["settings_16gb"] if _16gb_machine(model, m) else model["settings"]
+
+
+def needs_for(model: dict, m: dict) -> dict:
+    """The cards and RAM of the same layout."""
+    return model["needs_16gb"] if _16gb_machine(model, m) else model["needs"]
+
+
 def short_of_cards(model: dict, m: dict) -> str | None:
-    """Why a pack cannot run here with its measured settings: they name more cards than this server's engines see. None when
+    """Why a pack cannot run here with the layout it takes: it names more cards than this server's engines see. None when
     it has them, or when the cards could not be read (the engine then judges)."""
-    need, seen = model["needs"]["gpus"], len(m["gpus"])
+    small = _16gb_machine(model, m)
+    need, seen = needs_for(model, m)["gpus"], len(m["gpus"])
     if not m["known"] or seen >= need:
         return None
+    if small:
+        return (f"the 16 GB layout names {WORDS.get(need, str(need))} cards; "
+                f"this server sees {'none' if seen == 0 else WORDS.get(seen, str(seen))}")
     return (f"it was measured on {WORDS.get(need, str(need))} card{'' if need == 1 else 's'}; "
             f"this server sees {'none' if seen == 0 else WORDS.get(seen, str(seen))}")
 
 
 def fits(model: dict, m: dict) -> str | None:
-    """None when this server has what the model was measured with, else what it lacks (shown, never blocking)."""
-    need = model["needs"]
-    cards = [g for g in m["gpus"] if g["mib"] >= 30000]          # a 32 GB V100 shows 32,768 MiB
+    """None when this server has what the layout takes, else what it lacks (shown, never blocking)."""
+    small = _16gb_machine(model, m)
+    need = needs_for(model, m)
+    cards = [g for g in m["gpus"]
+             if (14000 <= g.get("mib", 0) < 30000 if small else g.get("mib", 0) >= 30000)]
     if m["known"] and len(cards) < need["gpus"]:
         have = len(cards)
-        return (f"It was measured on {WORDS[need['gpus']]} 32 GB V100{'s' if need['gpus'] > 1 else ''}; "
-                f"this server sees {WORDS.get(have, str(have))} such card{'' if have == 1 else 's'}.")
+        lead = "The 16 GB layout wants" if small else "It was measured on"
+        label = "16" if small else "32"
+        return (f"{lead} {WORDS.get(need['gpus'], str(need['gpus']))} {label} GB V100"
+                f"{'s' if need['gpus'] > 1 else ''}; this server sees "
+                f"{WORDS.get(have, str(have))} such card{'s' if have != 1 else ''}.")
     if need["ram_gib"] and m["ram_total"] and m["ram_total"] < need["ram_gib"] << 30:
         return f"It needs 96 GB of RAM; this machine has {m['ram_total'] / (1 << 30):.0f} GB."
     return None
@@ -648,7 +677,8 @@ class ModelsFolder:
 
     def entry(self, model: str) -> dict:
         """The config entry the server builds a catalog pack's service from."""
-        return {"model": str(self.installer.pack_path(model)), "alias": model, **C.MODELS[model]["settings"]}
+        return {"model": str(self.installer.pack_path(model)), "alias": model,
+                **settings_for(C.MODELS[model], machine())}
 
     def short_of_cards(self, model: str) -> str | None:
         """Why the catalog's `model` cannot run here with its measured settings (short_of_cards), before the engine is asked."""
@@ -681,7 +711,7 @@ class ModelsFolder:
             rows.append({"id": k, "label": m["label"], "description": m["description"],
                          "name": self.configured.get(k) or self.served.get(k), "state": state,
                          "unavailable": self.unavailable.get(k) if state == "installed" else None,
-                         "size": m["pack"]["size"] if m["pack"] else None, "needs": m["needs"], "fits": fits(m, mach),
+                         "size": m["pack"]["size"] if m["pack"] else None, "needs": needs_for(m, mach), "fits": fits(m, mach),
                          "build": "build" in m,
                          "install": None if plan is None else {x: y for x, y in plan.items() if not x.startswith("_")},
                          "measured": m["pack"] is not None,
