@@ -16,6 +16,7 @@ to the host. The measured pack is `Qwen3.8-FN-UD-IQ3_XXS.basalt` from `jesdga/Qw
 | RAM | 121 GiB |
 | Software | CUDA 12.9, gcc-14, CMake 4.2.3, make |
 | Power limit | 300 W per card |
+| Version | v0.11.0-v100.1 plus 18 commits (`1d75e1eb`), `sm_70` |
 
 ## Build
 
@@ -27,7 +28,9 @@ CC=gcc-14 CXX=g++-14 cmake -S . -B build70 \
 cmake --build build70 -j24
 ```
 
-CUDA 12.9 rejects gcc-15, so the host compiler is pinned to gcc-14.
+CUDA 12.9 rejects gcc-15, so the host compiler is pinned to gcc-14. On v0.11 the `mmq` instances are expensive to
+recompile at `sm_70`: the 15 that the new headers invalidated took about 55 minutes each in `ptxas` on this 24-thread
+Xeon, and a targeted engine, bench and tests build took about two hours. The earlier build's objects took seconds each.
 
 ## The command
 
@@ -56,7 +59,8 @@ used at four.
 
 ## Results
 
-Medians are not available; each cell is one cold run, measured by `basalt-bench`, at 300 W per card.
+Medians are not available; each cell is one cold run, measured by `basalt-bench`, at 300 W per card. These are the
+earlier build's numbers; the v0.11 retest is below.
 
 | Prompt | Prompt reading | Writing, 32 tokens | Drafts accepted |
 |---|---:|---:|---:|
@@ -80,7 +84,10 @@ expert cache had grown to the last MiB and the prompt read had no workspace left
 self-tests a copy with `cudaMemcpyPeerAsync` and with a device-to-device `cudaMemcpyAsync`. A pair whose bytes differ is
 disabled again and its copies go through the host. `BASALT_PEER_NO_P2P=1` keeps every pair off.
 
-On this machine the self-test passes on all 12 ordered pairs, and the measured difference is in the noise:
+On v0.11 `build/peer_copy_test` printed `peer_copy_test: every ordered pair is byte-exact`, and the engine start
+reported `peer access: 12 of 12 ordered pairs enabled, 12 kept by the copy self-test` on four cards (6 of 6 on three,
+2 of 2 on two). `nvidia-smi topo -p2p r` reports `OK` for every ordered pair, and the IOMMU is
+`intel_iommu=on iommu=pt`. On the earlier build, the P2P on/off difference was in the noise:
 
 | | P2P on | P2P off |
 |---|---:|---:|
@@ -97,16 +104,64 @@ cover IQ3/IQ4/Q2_0. This host can therefore compute an expert in RAM, which the 
 GPU-only refusal is gone for an AVX1 CPU; the placement check still stops the start if the layout names more cards
 than the server sees.
 
+## v0.11 retest (build `1d75e1eb`)
+
+The branch was rebased onto v0.11.0-v100.1 and the same pack was measured again on one, two, three and four cards.
+Each cell is one cold run at 300 W per card. The single-card runs used GPU 2, which was idle; GPU 0 carried a 308 MiB
+ComfyUI allocation. `--gpu-mode peer` is required with more than one card on this build.
+
+### Single 16 GB card (Test A)
+
+| Run | Command | Prompt reading | Writing, 32 tokens | Note |
+|---|---|---:|---:|---|
+| A1 | defaults, 8K | 791 t/s | 20.4 t/s | |
+| A2 | 32K, `--kv int8 --kv-resident 32768 --ram-reserve-mib 10240` | 1,130 t/s | 23.2 t/s | |
+| A2 no resident | 32K, `--kv int8 --ram-reserve-mib 10240` | 1,155 t/s | 20.3 t/s | no OOM at 32K |
+| A3 | 8K, `--vram-reserve-mib 256` | 818 t/s | 24.4 t/s | logged the 512 MiB warning |
+
+No run printed `mmq: out of memory` or `prefill gemm: cublasGemmEx f16: cuBLAS status 13`. A3 logged
+`--vram-reserve-mib 256 leaves too little for a prompt read: 512 MiB stay free` and completed. At 32K,
+`--kv-resident 32768` is not required on this build; at the community command's 262144 context it is: the resident KV
+line showed 1.0 GiB in VRAM (32 KiB a cell) and the weights take 13.2 GiB, so the whole 8 GiB KV does not fit.
+
+The original community command (run on GPU 2) started in 152.9 s with `expert cache 2974 slots, 5.69 GiB of VRAM`,
+`RAM 61.59 GiB free, guard 10.00 GiB`, `placed ram 38.5GiB ... cuda2 13.2GiB`, and `kv 1.0GiB cuda2 solo=262144`.
+A 1,899-token request read at 685.5 t/s and wrote 32 tokens at 27.9 t/s (29 of 34 drafts accepted). It logged
+`warning: image encoder: refused: the in-engine image encoder needs one GPU's expert cache with a prompt lend region`,
+because the prompt path allocates its own buffers on a 16 GB card instead of borrowing cache slots.
+
+### The 1-, 2- and 3-card tiers
+
+| Cards (nvidia-smi) | Mode | Prefill, 8K | Writing, 32 | VRAM / peer / RAM | Self-test |
+|---|---|---:|---:|---|---|
+| 1 (GPU 2) | default | 791 t/s | 20.4 t/s | 13.2 GiB GPU, 38.5 GiB RAM (serve) | n/a |
+| 2 (GPU 2,3) | peer | 833 t/s | 39.0 t/s | 9.5 / 14.6 / 22.7 GiB | 2 of 2 |
+| 3 (GPU 1,2,3) | peer | 882 t/s | 57.2 t/s | 9.5 / 29.4 / 7.9 GiB | 6 of 6 |
+| 4 (GPU 0,1,2,3) | peer | 307 t/s | 31.1 t/s | 9.2 / 37.6 / 0.0 GiB | 12 of 12 |
+| 4, `--spec 2` | peer | 310 t/s | 28.0 t/s | 8.5 / 38.4 / 0.0 GiB | 12 of 12 |
+
+The four-card prefill is the outlier: 307 t/s against 833 to 882 on two and three cards, while the earlier build read
+270 t/s on four. The two- and three-card runs leave 22.7 and 7.9 GiB of experts in RAM, so the AVX1 CPU tier is still
+computing rows; the four-card run puts every expert in VRAM and reads the peers' experts over PCIe. This is one cold
+run per cell, not an A/B; a controlled repeat would tell whether the all-on-GPU prefill is the cost.
+
 ## Dense models
 
 The dense 27B packs now run on V100: the sm_70 build keeps their dense NVFP4 `window_gemm` kernels, and the two-card
 layer split holds Qwen3.8-27B, Inkling and DaisyRose across two 16 GB cards. The split is a catalog variant
 (`settings_16gb`) and is selected only when the machine has no 32 GB card; the measured 32 GB settings stay the default.
+The v0.11 retest did not include a dense pack: the official NVFP4 27B is 21 GB and does not fit a 16 GB card, and no
+Volta dense pack was present on this host.
 
 ## Warnings seen on sm_70
 
-- `this CPU has no AVX-512: the expert kernels run on ggml-cpu vec_dot (no AVX2)`: expected on this host. The AVX1
-  traits table is the vec_dot those rows use; the dedicated AVX2 kernels are skipped.
+- `this CPU has no AVX-512: the expert kernels run on AVX-1 (no AVX2) (multi-token for the i-quant gate/up rows)`:
+  expected on this host. The AVX1 traits table is the vec_dot those rows use; the dedicated AVX2 kernels are skipped.
+- `--vram-reserve-mib 256 leaves too little for a prompt read: 512 MiB stay free`: the raised value, logged before the
+  run completes.
+- `image encoder: refused: the in-engine image encoder needs one GPU's expert cache with a prompt lend region`: on a
+  16 GB card the prompt path allocates its own buffers instead of borrowing cache slots, so an image has nothing to
+  lend.
 
 The fused mid-chain is not selected on sm_70: it runs only between the halves of the sm_120 hyper-connection read, so
 without that read the unfused kernels run and no warning is logged.
@@ -123,6 +178,7 @@ The measured settings stay the default. A machine with only 16 GB cards takes `s
 | Model | 16 GB layout | Short-prompt decode |
 | --- | --- | ---: |
 | Qwen3.8-27B, Inkling, DaisyRose | two-card split (`gpu 0,1`) | 10.8 / 26.2 / 11.9 tok/s |
+| Qwen3.6-35B-A3B NVFP4 | two-card split (`gpu 0,1`) | 213.6 tok/s |
 | Flash-Next Q4_K_XL | four-card peer, mmap experts | 1.8 tok/s |
 | Hy4-flash | four-card peer, 16 GiB RAM floor | 3.0 tok/s |
 | DeepSeek-V4.1-Flash Coder | four-card peer | 2.3 tok/s |
@@ -130,6 +186,11 @@ The measured settings stay the default. A machine with only 16 GB cards takes `s
 
 These are one short prompt each, not benchmarks; the 32 GB measured results for Flash-Next are the table under
 [Results](#results).
+
+Qwen3.6-35B-A3B is the routed-expert pack that takes the two-card split: layers 0-18 and their 4,864 experts on the
+first card, layers 19-39 and their 5,376 on the second, 9.6 GiB of weights on each. At 8K it read a prompt at
+5,931 t/s and wrote at 154.7 t/s; a 23-token prompt at 32K wrote at 213.6 t/s. The 262144 context also fits, with the
+cut growing to about 12 GiB a card.
 
 ## Serving
 
