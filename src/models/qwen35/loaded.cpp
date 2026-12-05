@@ -111,10 +111,17 @@ uint64_t split_keep(size_t card, int reserve_mib) { return ((card == 0 ? (uint64
 // (`free`, per card), less the reserve on the main card and a margin on every card.
 model::SplitSpec plan_pack(const GgufFile& gg, const dense::Geometry& g, const dense::Options& o, const dense::BlockDrafter& bd,
                            const std::vector<uint64_t>& free, int reserve_mib) {
-    const std::vector<uint64_t> layer = layer_weights(gg, g.n_layers);
+    std::vector<uint64_t> layer = layer_weights(gg, g.n_layers);
     uint64_t main_weights = 0;
     for (const TensorInfo& t : gg.tensors())
         if (!t.name.starts_with("blk.") && on_card(t.name, o, 0, 0)) main_weights += weight_bytes(t);
+    if (g.moe_experts > 0) {
+        // the routed experts are one section, not `blk.*` tensors: each layer holds a layer_bytes_ slice, and the
+        // drafter's slice stays on the main card with it
+        const uint64_t expert_bytes = (uint64_t) kernels::moe::blob_bytes(g.n_embd, g.moe_ff) * (uint64_t) g.moe_experts;
+        for (uint64_t& b : layer) b += expert_bytes;
+        if (dense::has_mtp(o.drafter)) main_weights += expert_bytes;
+    }
     model::SplitSpec s = dense::split_spec(g, o, bd, layer, main_weights, (int) free.size());
     for (size_t i = 0; i < free.size(); ++i) {
         const uint64_t keep = split_keep(i, reserve_mib);
@@ -153,6 +160,10 @@ Loaded::~Loaded() {
         cudaFree(embd_dev_);
     }
     if (experts_dev_) cudaFree(experts_dev_);
+    if (experts_dev_peer_ && peer_dev_ >= 0) {
+        const core::OnDevice on(peer_dev_);
+        cudaFree(experts_dev_peer_);
+    }
 }
 
 std::string Loaded::gpu_report(int card) const {
@@ -209,6 +220,8 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
         err = "qwen35: verification windows past 16 rows require embedding width 5120";
         return false;
     }
+    n_layers_ = g.n_layers;
+    moe_experts_ = g.moe_experts;
     int64_t longest = 0;
     if (!run_rope(gg, g, req.rope, req.max_context, longest, err)) return false;
     if (longest > 0 && req.max_context > longest) {
@@ -239,12 +252,14 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
                                                              : "no virtual memory management on this card");
     if (both_fit(gg, g, o, req)) o.drafter = dense::Drafter::Both;   // (Lapilli, V100)
     const bool want_block = dense::has_block(o.drafter), want_mtp = dense::has_mtp(o.drafter);
-    if (moe_ && (req.gpus.cards.size() > 1 || want_block)) {
-        err = "qwen35moe: one card and the pack's MTP drafter only";
+    const size_t cards = req.gpus.cards.size();
+    // qwen35moe: one card, or a two-card layer split. The routed experts move with their layers; a peer stage and a
+    // third card are not routed yet.
+    if (moe_ && (want_block || cards > 2 || (cards == 2 && req.gpus.mode != program::GpuMode::Split))) {
+        err = "qwen35moe: one card, or two with gpu-mode split, and the pack's MTP drafter only";
         return false;
     }
     plan_file_ = plan_.file(path);
-    if (moe_ && !plan_experts(path, g, want_mtp, err)) return false;
     dense::BlockDrafter bd_meta;
     if (want_block && !block_meta(gg, bd_meta, g.n_embd, g.n_layers, err)) return false;
     if (want_block) bd_meta.window = (int) std::min<int64_t>(bd_meta.window, req.max_context);
@@ -278,7 +293,8 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
     embd_dev_id_ = embd.device;
     plan_.add(embd_it);   // (the token embedding is never the prompt stage's)
     w.embd = static_cast<const uint16_t*>(embd.dev);
-    if (req.gpus.cards.size() > 1 && !plan_cards(gg, g, o, bd_meta, req, err)) return false;
+    if (cards > 1 && !plan_cards(gg, g, o, bd_meta, req, err)) return false;
+    if (moe_ && !plan_experts(path, g, want_mtp, req, err)) return false;
     stage_file_ = stage_plan_.file(path);
     // a layer split's later layers sit on the cards that hold them; two cards stay on the second card alone
     const bool many = bounds_.size() > 2;
@@ -632,13 +648,17 @@ bool Loaded::moe_ffn(const GgufFile& gg, const dense::Geometry& g, const std::st
         !linear(gg, p + "ffn_down_shexp", H, g.n_ff, L.down, err))
         return false;
     L.router = bf16_concat(gg, p + "ffn_gate_inp.weight", (int64_t) g.moe_experts * H, p + "ffn_gate_inp_shexp.weight", H, err);
-    L.experts = experts_dev_ + (uint64_t) il * layer_bytes_;
+    const bool peer = split_at_ > 0 && il >= split_at_ && il < g.n_layers;
+    const uint8_t* base = peer ? experts_dev_peer_ : experts_dev_;
+    const uint64_t at = peer ? (uint64_t) (il - split_at_)
+                             : (split_at_ > 0 && il >= g.n_layers ? (uint64_t) split_at_ : (uint64_t) il);
+    L.experts = base + at * layer_bytes_;
     return L.router != nullptr;
 }
 
-// every layer's routed experts (then the drafter layer's, when it runs) in one device allocation, read from the pack's
-// `experts` and `mtp/experts` sections in the start's pass
-bool Loaded::plan_experts(const std::string& path, const dense::Geometry& g, bool mtp, std::string& err) {
+// every layer's routed experts (then the drafter layer's, when it runs) read from the pack's `experts` and
+// `mtp/experts` sections in the start's pass; a two-card split keeps each card's layers' experts on that card
+bool Loaded::plan_experts(const std::string& path, const dense::Geometry& g, bool mtp, const model::LoadRequest& req, std::string& err) {
     core::ModelFile file;
     core::ModelSources srcs;
     if (!file.open(path, err)) return false;
@@ -651,24 +671,43 @@ bool Loaded::plan_experts(const std::string& path, const dense::Geometry& g, boo
               std::to_string((unsigned long long) main_bytes) + " (" + std::to_string((unsigned long long) layer_bytes_) + ")";
         return false;
     }
-    if (cudaMalloc((void**) &experts_dev_, main_bytes + mtp_bytes) != cudaSuccess) {
+    const int cut = (split_at_ > 0 && split_at_ < g.n_layers) ? split_at_ : g.n_layers;
+    const uint64_t main_experts = layer_bytes_ * (uint64_t) cut;
+    const uint64_t peer_experts = layer_bytes_ * (uint64_t) (g.n_layers - cut);
+    if (cudaMalloc((void**) &experts_dev_, main_experts + mtp_bytes) != cudaSuccess) {
         (void) cudaGetLastError();
-        err = "qwen35moe: out of device memory for " + std::to_string((unsigned long long) ((main_bytes + mtp_bytes) >> 20)) +
+        err = "qwen35moe: out of device memory for " + std::to_string((unsigned long long) ((main_experts + mtp_bytes) >> 20)) +
               " MiB of experts";
         return false;
     }
-    const auto add = [&](const core::FileRange& r, uint64_t at) {
+    int main_dev = 0;
+    cudaGetDevice(&main_dev);
+    if (peer_experts > 0) {
+        const std::vector<int>& devs = split_devices();
+        const int dev = devs.size() > 1 ? devs[1] : req.gpus.cards[1].device;
+        const core::OnDevice on(dev);
+        if (cudaMalloc((void**) &experts_dev_peer_, peer_experts) != cudaSuccess) {
+            (void) cudaGetLastError();
+            err = "qwen35moe: out of device memory for " + std::to_string((unsigned long long) (peer_experts >> 20)) +
+                  " MiB of experts on " + req.gpus.cards[1].label;
+            return false;
+        }
+        peer_dev_ = dev;
+    }
+    const auto add = [&](const core::FileRange& r, uint64_t off, uint64_t bytes, uint8_t* at, int dev) {
         core::LoadItem it;
         it.file = plan_file_;
-        it.off = r.offset;
-        it.bytes = r.bytes;
-        it.dev = experts_dev_ + at;
-        cudaGetDevice(&it.device);
+        it.off = r.offset + off;
+        it.bytes = bytes;
+        it.dev = at;
+        it.device = dev;
         plan_.add(it);
     };
-    add(srcs.experts, 0);
-    if (mtp) add(srcs.mtp_experts, main_bytes);
-    dev_bytes_ += main_bytes + mtp_bytes;
+    add(srcs.experts, 0, main_experts, experts_dev_, main_dev);
+    if (peer_experts > 0) add(srcs.experts, main_experts, peer_experts, experts_dev_peer_, peer_dev_);
+    if (mtp) add(srcs.mtp_experts, 0, layer_bytes_, experts_dev_ + main_experts, main_dev);
+    dev_bytes_ += main_experts + mtp_bytes;
+    peer_bytes_ += peer_experts;
     return true;
 }
 

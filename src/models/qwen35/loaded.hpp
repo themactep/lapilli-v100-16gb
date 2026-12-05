@@ -56,7 +56,13 @@ private:
     model::SplitSpec split_spec(const model::GpuCards& c) const override;
     bool split_place(const model::SplitCut& cut, const std::vector<int>& devices, std::string& err) override;
     std::string split_part(size_t card) const override {
-        return std::string(card == 0 ? "head, drafter, " : "") + "their cells and state (" + model::gib(split_need_[card]) + ")";
+        std::string s = std::string(card == 0 ? "head, drafter, " : "") + "their cells and state (" + model::gib(split_need_[card]) + ")";
+        if (moe_ && split_at_ > 0) {
+            const int lo = card == 0 ? 0 : split_at_;
+            const int hi = card == 0 ? split_at_ : n_layers_;
+            s += ", " + std::to_string((hi - lo) * moe_experts_) + " experts";
+        }
+        return s;
     }
 
     // ---- gpu-mode peer (PeerHooks): the second card reads the last layers of a long prompt (the prompt split's one stage)
@@ -69,7 +75,7 @@ private:
     bool plan_stage_memory(const dense::Weights& sw, std::string& err);
     bool layer(const GgufFile& gg, const dense::Geometry& g, int il, dense::Layer& L, std::string& err);
     bool moe_ffn(const GgufFile& gg, const dense::Geometry& g, const std::string& p, int il, dense::Layer& L, std::string& err);
-    bool plan_experts(const std::string& path, const dense::Geometry& g, bool mtp, std::string& err);
+    bool plan_experts(const std::string& path, const dense::Geometry& g, bool mtp, const model::LoadRequest& req, std::string& err);
     bool block_drafter(const GgufFile& gg, dense::BlockDrafter& d, int H, int n_layers, std::string& err);
     const uint16_t* bf16_concat(const GgufFile& gg, const std::string& a, int64_t ea, const std::string& b, int64_t eb,
                                 std::string& err);
@@ -115,7 +121,11 @@ private:
     int embd_dev_id_ = -1;
     bool moe_ = false;                   // the pack is qwen35moe: routed-expert layers
     uint8_t* experts_dev_ = nullptr;     // every layer's routed experts (the drafter layer's after them)
+    uint8_t* experts_dev_peer_ = nullptr; // a two-card split's later layers' experts on the second card
+    int peer_dev_ = -1;                  // that card's CUDA device
     uint64_t layer_bytes_ = 0;           // one layer's
+    int n_layers_ = 0;                   // the model's layer count (the split's report reads it after planning)
+    int moe_experts_ = 0;                // the routed experts a layer holds
     core::LoadPlan plan_;                // the model's reads, for the start's one pass
     core::LoadPlan stage_plan_;          // the prompt split's, joined once its stage's memory is held
     core::LoadPlan* queue_to_ = &plan_;
