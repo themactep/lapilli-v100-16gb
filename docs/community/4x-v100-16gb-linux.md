@@ -24,7 +24,7 @@ to the host. The measured pack is `Qwen3.8-FN-UD-IQ3_XXS.basalt` from `jesdga/Qw
 CC=gcc-14 CXX=g++-14 cmake -S . -B build70 \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=70 \
   -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-14 \
-  -DBUILD_TESTING=ON -DBASALT_MODELS="qwen4exp;deepseek41;qwen35;hy4flash;inkling2;gemma4"
+  -DBUILD_TESTING=ON -DBASALT_MODELS="qwen4exp;deepseek41;qwen35;qwen35moe;hy4flash;inkling2;gemma4"
 cmake --build build70 -j24
 ```
 
