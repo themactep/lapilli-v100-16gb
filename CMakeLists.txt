@@ -1,7 +1,7 @@
 # basalt: a local inference engine for one NVIDIA GPU.
 cmake_minimum_required(VERSION 3.24)
-# The compute capability defaults by target architecture (120 on x86-64, 121 on Arm64), which is known only after
-# project(): cmake/target_arch.cmake sets it there when the caller named none.
+# The compute capability defaults to the V100's 70, on x86-64 and Arm64 alike, and is known only after project():
+# cmake/target_arch.cmake sets it there when the caller named none.
 if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
   set(_basalt_cuda_arch_default ON)
 endif()
