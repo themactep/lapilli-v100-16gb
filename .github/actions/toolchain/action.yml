@@ -1,9 +1,9 @@
 name: toolchain
-description: CUDA 13 toolkit, the MSVC environment on Windows and the ccache cache, as the build jobs of ci and release use them.
+description: CUDA 12.6 toolkit, the MSVC environment on Windows and the ccache cache, as the build jobs of ci and release use them.
 
 inputs:
   cuda-version:
-    description: The CUDA toolkit version to install on Windows (Linux installs the 13.0 packages).
+    description: The CUDA toolkit version to install on Windows (Linux installs the 12.6 packages; CUDA 13 compiles nothing for the V100).
     required: true
   cache-key:
     description: The ccache cache key prefix (the CMakeLists hash is appended).
@@ -22,9 +22,9 @@ runs:
         sudo dpkg -i cuda-keyring_1.1-1_all.deb
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends ninja-build \
-          cuda-nvcc-13-0 cuda-cudart-dev-13-0 cuda-crt-13-0 cuda-cccl-13-0 cuda-nvrtc-dev-13-0 libcublas-dev-13-0
-        echo /usr/local/cuda-13.0/bin >> "$GITHUB_PATH"
-        echo CUDA_PATH=/usr/local/cuda-13.0 >> "$GITHUB_ENV"
+          cuda-nvcc-12-6 cuda-cudart-dev-12-6 cuda-crt-12-6 cuda-cccl-12-6 cuda-nvrtc-dev-12-6 libcublas-dev-12-6
+        echo /usr/local/cuda-12.6/bin >> "$GITHUB_PATH"
+        echo CUDA_PATH=/usr/local/cuda-12.6 >> "$GITHUB_ENV"
 
     - name: CUDA toolkit (Windows)
       if: runner.os == 'Windows'

@@ -3,7 +3,7 @@ name: ci
 # Pull requests run the same jobs as main. Changes that only touch docs/ or Markdown files skip CI (community.yml checks the community rows). A pull
 # request that changes no native code (only the Python server, Python tools, requirements or Markdown) runs lint alone: the builds need a
 # C++/CUDA/CMake file, a test, a tool a CPU test runs, or the CI files themselves. Fork pull requests get a read-only token and no secrets (none are used).
-# No GPU is available: the engine is compiled for sm_120 and only the `cpu`-labelled tests run.
+# No GPU is available: the engine is compiled for sm_70 (the V100) and only the `cpu`-labelled tests run.
 on:
   pull_request:
     paths-ignore:
@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  CUDA_VERSION: "13.0.2"
+  CUDA_VERSION: "12.6.3"
 
 jobs:
   # native=true when the builds must run: always outside pull requests, else when a changed file is not one of the Python-only paths below
@@ -128,7 +128,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2022]   # the Arm64 build is the DGX Spark's (12.1, NEON)
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2022]   # the same sm_70 build on three hosts (Arm64 runs the NEON CPU kernels)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
     defaults:
@@ -162,7 +162,7 @@ jobs:
           -DWERROR="$WERROR"
           -DBASALT_MODELS=all
           -DBUILD_TESTING=ON
-          -DCMAKE_CUDA_ARCHITECTURES=${{ runner.arch == 'ARM64' && '121' || '120' }}
+          -DCMAKE_CUDA_ARCHITECTURES=70
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
@@ -237,7 +237,7 @@ jobs:
           -DWERROR=ON
           -DBUILD_TESTING=ON
           -DBASALT_MODELS=${{ matrix.model }}
-          -DCMAKE_CUDA_ARCHITECTURES=120
+          -DCMAKE_CUDA_ARCHITECTURES=70
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
