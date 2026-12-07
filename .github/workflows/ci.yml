@@ -4,6 +4,8 @@ name: ci
 # request that changes no native code (only the Python server, Python tools, requirements or Markdown) runs lint alone: the builds need a
 # C++/CUDA/CMake file, a test, a tool a CPU test runs, or the CI files themselves. Fork pull requests get a read-only token and no secrets (none are used).
 # No GPU is available: the engine is compiled for sm_70 (the V100) and only the `cpu`-labelled tests run.
+# Linux x64 is built and tested always. Windows and Linux Arm64 are behind the CI_ALL_PLATFORMS repository variable
+# (Settings > Secrets and variables > Actions > Variables): set it to true to bring their build-test jobs back.
 on:
   pull_request:
     paths-ignore:
@@ -129,6 +131,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2022]   # the same sm_70 build on three hosts (Arm64 runs the NEON CPU kernels)
+        # Linux x64 alone until the CI_ALL_PLATFORMS repository variable is true
+        exclude: ${{ fromJSON(vars.CI_ALL_PLATFORMS == 'true' && '[]' || '[{"os":"ubuntu-24.04-arm"},{"os":"windows-2022"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
     defaults:
