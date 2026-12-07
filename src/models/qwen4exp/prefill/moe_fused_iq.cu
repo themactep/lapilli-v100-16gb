@@ -579,18 +579,20 @@ constexpr int V2_CSTR = 144;                                // bytes per routed 
 constexpr int V2_ACT = V2_NR * V2_CSTR + 4 * V2_NR * 4;     // a chunk: codes [NR][CSTR], then d_x [4][NR]
 [[maybe_unused]] constexpr int V2_PF = 2;                    // raw units into L2 ahead
 static_assert(V2_THREADS == V2_WR, "a thread per weight row for the L2 prefetches");
+// (Lapilli) on a V100 the kernels that reference NU and ACT_LD compile empty and cudafe 177 flags the members
+#pragma diag_suppress 177
 template <bool GU> struct V2 {
     static constexpr int K = GU ? GU_ROWS_K : D_ROWS_K;
     static constexpr int NC = K / 128;                      // chunks
     static constexpr int RB = GU ? 98 : 72;                 // raw bytes of a row per unit
     static constexpr int CPR = GU ? 2 : 1;                  // chunks per unit
-    [[maybe_unused]] static constexpr int NU = NC / CPR;
+    static constexpr int NU = NC / CPR;
     // bytes per row of a raw buffer: >= 14 + RB (the offset within 16), a multiple of 16, 28 words (rows g = 0..7
     // of a decode load fall in distinct banks)
     static constexpr int SLOT = 112;
     static constexpr int NP = SLOT / 16;
     static constexpr int NFB = (GU ? 1280 : 2560) / V2_WR;  // items per routed-row pair of tiles
-    [[maybe_unused]] static constexpr int ACT_LD = K / 64 * AB;              // bytes per activation row (a token, or a row of H)
+    static constexpr int ACT_LD = K / 64 * AB;              // bytes per activation row (a token, or a row of H)
     static constexpr int OFF_RAW = 2 * V2_ACT;
     static constexpr int RAWBUF = V2_WR * SLOT;
     static constexpr int OFF_SROW = OFF_RAW + 2 * RAWBUF;
@@ -601,6 +603,7 @@ template <bool GU> struct V2 {
     static_assert(V2_WR * NP % V2_THREADS == 0 && V2_NR * 12 % V2_THREADS == 0, "v2 copy loops");
     static_assert(8 * V2_NR * 4 <= V2_ACT, "the H scale exchange fits in a chunk stage");
 };
+#pragma diag_default 177
 
 // GU: IQ3_XXS gate/up against the tokens' activations, SwiGLU, H to int8 per 32 features into `out`.  !GU: IQ4_NL
 // down against H, FP32 into `dm`.  `ctr`: the launch's item counter, zero at the start.
