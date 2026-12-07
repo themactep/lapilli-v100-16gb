@@ -1,7 +1,7 @@
 # basalt: a local inference engine for one NVIDIA GPU.
 cmake_minimum_required(VERSION 3.24)
-# The compute capability defaults by target architecture (120 on x86-64, 121 on Arm64), which is known only after
-# project(): cmake/target_arch.cmake sets it there when the caller named none.
+# The compute capability defaults to the V100's 70, on x86-64 and Arm64 alike, and is known only after project():
+# cmake/target_arch.cmake sets it there when the caller named none.
 if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
   set(_basalt_cuda_arch_default ON)
 endif()
@@ -64,18 +64,12 @@ endfunction()
 # the CUDA language gives the .cu compile rules but not the imported targets, so `CUDA::cudart` is brought in
 # explicitly for the host-side programs that call the runtime themselves
 find_package(CUDAToolkit REQUIRED)
-# Main kernels (NVFP4 tensor cores, TMA, Blackwell instructions) compile for sm_120 only.
-# When PEER_ADA is enabled, peer kernels (Q8_1/Q2_0 expert rows, standard CUDA) additionally compile
-# for sm_89 (Ada) so a non-Blackwell card can serve as the expert tier.
-# cmake/target_arch.cmake has checked CMAKE_CUDA_ARCHITECTURES: one capability, 12.0 or 12.1, or 7.0 for Lapilli (BASALT_CUDA_CC).
+# The kernels compile for the V100's sm_70; cmake/target_arch.cmake has checked CMAKE_CUDA_ARCHITECTURES (one capability, 7.0).
 if(CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 12.6)   # (Lapilli) 12.6 is the oldest toolkit this build is tested with
   message(FATAL_ERROR "CUDA ${CMAKE_CUDA_COMPILER_VERSION}: this build needs CUDA 12.6 or newer")
 endif()
 if(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.0)   # (Lapilli) CUDA 13 compiles no code for Volta
   message(FATAL_ERROR "CUDA ${CMAKE_CUDA_COMPILER_VERSION}: CUDA 13 dropped the V100 (compute capability 7.0); build Lapilli with CUDA 12.6 to 12.9")
-endif()
-if(NOT BASALT_CUDA_CC STREQUAL "70" AND CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 13.0)
-  message(FATAL_ERROR "CUDA ${CMAKE_CUDA_COMPILER_VERSION}: basalt needs CUDA 13.0 or newer")
 endif()
 # (Lapilli, V100) a V100 build keeps the kernels' arguments under 4 KB: the V100's driver (561, CUDA 12.6) stops a process that
 # launches a kernel of larger arguments in a captured stream (a read from 0x0 in nvcuda64.dll; the same launch outside a capture
