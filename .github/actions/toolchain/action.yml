@@ -35,8 +35,8 @@ runs:
         repo=x86_64; [ "$(uname -m)" = aarch64 ] && repo=sbsa
         wget -q "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/$repo/cuda-keyring_1.1-1_all.deb"
         sudo dpkg -i cuda-keyring_1.1-1_all.deb
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends ninja-build \
+        sudo apt-get update -o Acquire::Retries=3
+        sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 ninja-build \
           cuda-nvcc-12-6 cuda-cudart-dev-12-6 cuda-crt-12-6 cuda-cccl-12-6 cuda-nvrtc-dev-12-6 libcublas-dev-12-6
 
     - name: Configure CUDA environment (Linux)
