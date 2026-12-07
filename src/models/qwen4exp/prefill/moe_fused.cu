@@ -40,13 +40,13 @@ void ck(cudaError_t e, const char* what) {
 }
 
 constexpr int AB = 80;                  // activation bytes per 64 values: 64 codes, then {d0, c0, d1, c1}
-constexpr int MAGIC = 0x4B400000;       // the bits of 1.5 * 2^23
+[[maybe_unused]] constexpr int MAGIC = 0x4B400000;       // the bits of 1.5 * 2^23
 constexpr float MAGICF = 12582912.0f;
 // The the engine Q2_0 blob (moe_mmq.cu q2_kernel, kernels.cu blob_dequant_kernel): gate/up codes [1280][640 B]
 // (rows interleaved: gate of feature f at row 2f, its up at 2f + 1), down codes [2560][160 B], gate/up scales
 // [1280][40] fp16, down scales [2560][10] fp16.
-constexpr size_t O_GU_CODES = 0, O_D_CODES = (size_t) 1280 * 640, O_GU_SC = O_D_CODES + (size_t) 2560 * 160,
-                 O_D_SC = O_GU_SC + (size_t) 1280 * 40 * 2;
+[[maybe_unused]] constexpr size_t O_GU_CODES = 0, O_D_CODES = (size_t) 1280 * 640,
+                   O_GU_SC = O_D_CODES + (size_t) 2560 * 160, O_D_SC = O_GU_SC + (size_t) 1280 * 40 * 2;
 constexpr int THREADS = 512;            // 16 warps: 4 along the weight rows (64 each) x 4 along the tile rows (16 each)
 constexpr int WROWS = 256;              // weight rows per work item: 128 features of gate/up, or 256 outputs of down
 constexpr int STAGES = 4;               // cp.async pipeline depth, one 64-weight block of K per stage

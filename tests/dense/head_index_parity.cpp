@@ -41,10 +41,6 @@ uint16_t half_bits(float v) {   // positive, normal or zero
     if (ex <= 0) return 0;
     return (uint16_t) ((ex << 10) | f);
 }
-float half_float(uint16_t h) {
-    const int e = (h >> 10) & 31, f = h & 1023;
-    return e == 0 ? std::ldexp((float) f, -24) : std::ldexp(1.0f + (float) f / 1024.0f, e - 15);
-}
 
 template<class T> T* device(size_t n) {
     void* p = nullptr;
