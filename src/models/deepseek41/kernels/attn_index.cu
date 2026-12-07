@@ -455,24 +455,24 @@ constexpr int kTcTok = 8, kTcRows = 64, kTcThreads = 512, kTcScoreBlocks = 128;
 constexpr int kTcM = kTcTok * kIdxHeads;
 constexpr size_t kTcSmem = (size_t) kTcM * kIdxDim * 2 + (size_t) kTcRows * kIdxDim * 2 + (size_t) kTcTok * kTcRows * 4;
 
-__device__ __forceinline__ int swiz_idx128(int row, int col8) {
+[[maybe_unused]] __device__ __forceinline__ int swiz_idx128(int row, int col8) {
     return row * kIdxDim + ((col8 ^ (row & 7)) << 3);
 }
 
-__device__ __forceinline__ void ldsm4_u16(uint32_t d[4], const void* p) {
+[[maybe_unused]] __device__ __forceinline__ void ldsm4_u16(uint32_t d[4], const void* p) {
     const uint32_t a = (uint32_t) __cvta_generic_to_shared(p);
     asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];\n"
                  : "=r"(d[0]), "=r"(d[1]), "=r"(d[2]), "=r"(d[3]) : "r"(a));
 }
 
-__device__ __forceinline__ void mma16816_bf16(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) {
+[[maybe_unused]] __device__ __forceinline__ void mma16816_bf16(float c[4], const uint32_t a[4], uint32_t b0, uint32_t b1) {
     asm volatile(
         "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
         : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
         : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
 
-__device__ __forceinline__ uint4 f8_to_bf16x8(const float k[8]) {
+[[maybe_unused]] __device__ __forceinline__ uint4 f8_to_bf16x8(const float k[8]) {
     uint4 u;
     const __nv_bfloat162 b0 = __floats2bfloat162_rn(k[0], k[1]);
     const __nv_bfloat162 b1 = __floats2bfloat162_rn(k[2], k[3]);
@@ -1473,7 +1473,7 @@ __global__ void __launch_bounds__(kTopkThreads) select_final_kernel(int n, int32
 
 namespace wmma = nvcuda::wmma;
 
-constexpr int kGemmM = 64, kGemmN = 64, kGemmK = 32, kGemmLd = kGemmK + 8, kGemmCLd = kGemmN + 4;
+[[maybe_unused]] constexpr int kGemmM = 64, kGemmN = 64, kGemmK = 32, kGemmLd = kGemmK + 8, kGemmCLd = kGemmN + 4;
 
 // y[T][out] = x . w^T. Block tile 64 tokens x 64 outputs; each warp owns 16 tokens. x is split into three bf16 parts
 // (24 bits) so the product keeps fp32 accuracy; the weights are exact bf16.

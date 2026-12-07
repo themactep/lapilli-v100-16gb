@@ -64,8 +64,8 @@ void ck(cudaError_t e, const char* what) {
 }
 
 constexpr int AB = 80;                  // activation bytes per 64 values: 64 codes, {d0, d1}, 8 unused
-constexpr int MAGIC = 0x4B400000;       // the bits of 1.5 * 2^23
-constexpr float MAGICF = 12582912.0f;
+[[maybe_unused]] constexpr int MAGIC = 0x4B400000;       // the bits of 1.5 * 2^23
+[[maybe_unused]] constexpr float MAGICF = 12582912.0f;
 // 16 warps, each 64 weight rows x 16 routed rows; WW of them along the weight rows and 16 / WW along the routed rows: a
 // work item is (WR = 64 WW weight rows) x (TR = 256 / WW routed rows of one expert) - 256 x 64 or 128 x 128, chosen
 // per launch by the rows per expert (pick_ww)
@@ -85,11 +85,11 @@ static_assert(sizeof(block_iq2_xxs) == 66 && sizeof(block_iq2_xs) == 74 && sizeo
               sizeof(block_iq4_nl) == 18 && sizeof(block_q2_0) == 18, "the block layouts this file decodes");
 
 // block bytes, scale per 16 values, codebook bytes in shared memory
-__host__ __device__ constexpr int block_bytes(int t) {
+[[maybe_unused]] __host__ __device__ constexpr int block_bytes(int t) {
     return t == T_IQ2_XXS ? 66 : t == T_IQ2_XS ? 74 : t == T_IQ2_S ? 82 : t == T_IQ3_XXS ? 98 : t == T_IQ3_S ? 110
          : t == T_IQ4_XS ? 136 : 18;
 }
-__host__ __device__ constexpr bool per16(int t) { return t == T_IQ2_XS || t == T_IQ2_S; }
+[[maybe_unused]] __host__ __device__ constexpr bool per16(int t) { return t == T_IQ2_XS || t == T_IQ2_S; }
 __host__ __device__ constexpr int grid_bytes(int t) {
     return t == T_IQ2_XXS ? 256 * 8 : t == T_IQ2_XS ? 512 * 8 : t == T_IQ2_S ? 1024 * 8 : t == T_IQ3_XXS ? 256 * 4
          : t == T_IQ3_S ? 512 * 4 : 0;
@@ -577,20 +577,20 @@ constexpr int V2_WR = 256;                                  // weight rows per i
 constexpr int V2_NR = 128;                                  // routed rows per item
 constexpr int V2_CSTR = 144;                                // bytes per routed row of a chunk: 128 codes + 16
 constexpr int V2_ACT = V2_NR * V2_CSTR + 4 * V2_NR * 4;     // a chunk: codes [NR][CSTR], then d_x [4][NR]
-constexpr int V2_PF = 2;                                    // raw units into L2 ahead
+[[maybe_unused]] constexpr int V2_PF = 2;                    // raw units into L2 ahead
 static_assert(V2_THREADS == V2_WR, "a thread per weight row for the L2 prefetches");
 template <bool GU> struct V2 {
     static constexpr int K = GU ? GU_ROWS_K : D_ROWS_K;
     static constexpr int NC = K / 128;                      // chunks
     static constexpr int RB = GU ? 98 : 72;                 // raw bytes of a row per unit
     static constexpr int CPR = GU ? 2 : 1;                  // chunks per unit
-    static constexpr int NU = NC / CPR;
+    [[maybe_unused]] static constexpr int NU = NC / CPR;
     // bytes per row of a raw buffer: >= 14 + RB (the offset within 16), a multiple of 16, 28 words (rows g = 0..7
     // of a decode load fall in distinct banks)
     static constexpr int SLOT = 112;
     static constexpr int NP = SLOT / 16;
     static constexpr int NFB = (GU ? 1280 : 2560) / V2_WR;  // items per routed-row pair of tiles
-    static constexpr int ACT_LD = K / 64 * AB;              // bytes per activation row (a token, or a row of H)
+    [[maybe_unused]] static constexpr int ACT_LD = K / 64 * AB;              // bytes per activation row (a token, or a row of H)
     static constexpr int OFF_RAW = 2 * V2_ACT;
     static constexpr int RAWBUF = V2_WR * SLOT;
     static constexpr int OFF_SROW = OFF_RAW + 2 * RAWBUF;
