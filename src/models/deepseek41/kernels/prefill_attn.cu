@@ -48,7 +48,7 @@ constexpr size_t kSmemBytes = (size_t) (kBlockHeads * kLd + kMmaCells * kLd + kB
 
 // (Lapilli) ldmatrix and mma.m16n8k16 are sm_75 / sm_80 instructions: on a V100 these helpers and the fused kernel below are
 // compiled empty and never run (sparse_mqa_tc sends a V100 to sparse_mqa_tc_v70, prefill_attn_v70.cu)
-__device__ __forceinline__ void ldsm4(uint32_t (&r)[4], const void* p) {
+[[maybe_unused]] __device__ __forceinline__ void ldsm4(uint32_t (&r)[4], const void* p) {
 #if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 800
     asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
                  : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3])
@@ -56,7 +56,7 @@ __device__ __forceinline__ void ldsm4(uint32_t (&r)[4], const void* p) {
 #endif
 }
 
-__device__ __forceinline__ void ldsm4t(uint32_t (&r)[4], const void* p) {
+[[maybe_unused]] __device__ __forceinline__ void ldsm4t(uint32_t (&r)[4], const void* p) {
 #if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 800
     asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];"
                  : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3])
@@ -64,7 +64,7 @@ __device__ __forceinline__ void ldsm4t(uint32_t (&r)[4], const void* p) {
 #endif
 }
 
-__device__ __forceinline__ void mma16816_hacc(uint32_t (&c)[2], const uint32_t (&a)[4], uint32_t b0, uint32_t b1) {
+[[maybe_unused]] __device__ __forceinline__ void mma16816_hacc(uint32_t (&c)[2], const uint32_t (&a)[4], uint32_t b0, uint32_t b1) {
 #if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 800
     asm volatile("mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%0,%1}, {%2,%3,%4,%5}, {%6,%7}, {%0,%1};"
                  : "+r"(c[0]), "+r"(c[1])
@@ -72,12 +72,12 @@ __device__ __forceinline__ void mma16816_hacc(uint32_t (&c)[2], const uint32_t (
 #endif
 }
 
-__device__ __forceinline__ uint32_t e4m3x2_to_h2(uint32_t codes, __half2 scale) {
+[[maybe_unused]] __device__ __forceinline__ uint32_t e4m3x2_to_h2(uint32_t codes, __half2 scale) {
     const __half2 h = __hmul2(__half2(__nv_cvt_fp8x2_to_halfraw2((__nv_fp8x2_storage_t) codes, __NV_E4M3)), scale);
     return *reinterpret_cast<const uint32_t*>(&h);
 }
 
-__device__ __forceinline__ uint4 fp4x8_to_h8(uint32_t codes, __half2 scale) {
+[[maybe_unused]] __device__ __forceinline__ uint4 fp4x8_to_h8(uint32_t codes, __half2 scale) {
     const uint32_t lo = codes & 0x0f0f0f0fu, hi = (codes >> 4) & 0x0f0f0f0fu;
     const uint32_t l = ((lo & 0x07070707u) << 1) | ((lo & 0x08080808u) << 4);
     const uint32_t h = ((hi & 0x07070707u) << 1) | ((hi & 0x08080808u) << 4);
@@ -93,7 +93,7 @@ __device__ __forceinline__ uint4 fp4x8_to_h8(uint32_t codes, __half2 scale) {
     return make_uint4(out[0], out[1], out[2], out[3]);
 }
 
-__device__ __forceinline__ void rotate_pair(float& x0, float& x1, float pos, float step, float mscale, bool inverse) {
+[[maybe_unused]] __device__ __forceinline__ void rotate_pair(float& x0, float& x1, float pos, float step, float mscale, bool inverse) {
     float s, c;
     sincosf(pos * step, &s, &c);
     c *= mscale;
