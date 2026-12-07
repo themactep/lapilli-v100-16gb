@@ -93,7 +93,7 @@ __device__ __forceinline__ unsigned s8x2_bf16(unsigned x) {
     return h;
 }
 __device__ __forceinline__ unsigned bf16x2_mul(unsigned a, unsigned b) {
-    unsigned d;
+    unsigned d = 0;
     BASALT_SM100_ASM("mul.rn.bf16x2 %0, %1, %2;" : "=r"(d) : "r"(a), "r"(b));
     return d;
 }

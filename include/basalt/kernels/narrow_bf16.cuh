@@ -21,7 +21,7 @@ namespace basalt::kernels {
 
 /// f16x2 as bf16x2, for values bf16 holds exactly (each half through f32)
 __device__ __forceinline__ unsigned f16x2_bf16x2(unsigned f) {
-    unsigned h;
+    unsigned h = 0;
     BASALT_SM100_ASM("{\n"
         ".reg .f16 l, u;\n"
         ".reg .f32 a, b;\n"
@@ -37,8 +37,8 @@ __device__ __forceinline__ unsigned f16x2_bf16x2(unsigned f) {
 
 /// two E4M3 bytes (the low 16 bits of x, the low byte the lower half) as bf16x2 through f16x2
 __device__ __forceinline__ unsigned e4m3x2_bf16x2_via_f16(unsigned x) {
-    unsigned f;
-    const unsigned short v = (unsigned short) x;
+    unsigned f = 0;
+    [[maybe_unused]] const unsigned short v = (unsigned short) x;
     BASALT_SM100_ASM("cvt.rn.f16x2.e4m3x2 %0, %1;" : "=r"(f) : "h"(v));
     return f16x2_bf16x2(f);
 }
