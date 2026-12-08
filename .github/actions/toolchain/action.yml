@@ -32,7 +32,9 @@ runs:
       with:
         cuda: ${{ inputs.cuda-version }}
         method: network
-        sub-packages: '["nvcc", "cudart", "crt", "nvvm", "cublas_dev", "nvrtc_dev", "visual_studio_integration"]'
+        # CUDA 12.6's Windows installer (install guide, Table 2) has no crt or nvvm sub-packages: naming one stops the
+        # silent install with exit code 0xE0E00019. nvcc pulls them in as dependencies.
+        sub-packages: '["nvcc", "cudart", "cublas_dev", "nvrtc_dev", "visual_studio_integration"]'
         use-github-cache: true
 
     - name: MSVC environment
