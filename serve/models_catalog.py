@@ -120,8 +120,18 @@ MODELS = {
             "gpus": 1,
             "ram_gib": 0
         },
+        "needs_16gb": {
+            "gpus": 1,
+            "ram_gib": 32
+        },
         "settings": {
             "gpu": "0"
+        },
+        "settings_16gb": {
+            "gpu": "0",
+            "kv": "int8",
+            "ple-io": "ram",
+            "max-context": 8192,
         },
         "licenses": [
             "apache-2.0"
@@ -189,8 +199,18 @@ MODELS = {
             "gpus": 1,
             "ram_gib": 0
         },
+        "needs_16gb": {
+            "gpus": 1,
+            "ram_gib": 32
+        },
         "settings": {
             "gpu": "0"
+        },
+        "settings_16gb": {
+            "gpu": "0",
+            "kv": "int8",
+            "ple-io": "ram",
+            "max-context": 8192,
         },
         "licenses": [
             "apache-2.0"
@@ -227,7 +247,8 @@ MODELS = {
         "settings_16gb": {
             "gpu": "0,1",
             "gpu-mode": "split",
-            "kv": "fp16",
+            "kv": "fp8",
+            "max-context": 262144,
             "vram-reserve-mib": 700,
         },
         "licenses": [
