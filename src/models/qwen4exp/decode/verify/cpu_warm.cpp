@@ -5,6 +5,7 @@
 #include "basalt/models/qwen4exp/decode/gdn_head_split.hpp"
 #include "basalt/platform/compiler.hpp"
 #include "basalt/kernels/cpu/neon.hpp"
+#include "basalt/kernels/cpu/expert_layout.hpp"
 #include "basalt/kernels/pdl.hpp"
 #include "basalt/core/progress.hpp"
 #include "basalt/models/qwen4exp/kernels/verify_kernels.hpp"
@@ -20,7 +21,7 @@ namespace basalt::core::verify_detail {
 
 #if defined(BASALT_ARCH_X86)
 // layer `c.layer`'s router rows [e0, e1) on the job's tokens
-BASALT_TARGET_AVX2_FMA_F16C void warm_logits(CpuWarm& c, int e0, int e1, const std::atomic<bool>& stop) {
+BASALT_TARGET_AVX2_FMA_F16C void warm_logits_avx2(CpuWarm& c, int e0, int e1, const std::atomic<bool>& stop) {
     const int NB = c.n_embd / 32, pt = c.n_tok;
     const uint8_t* R = c.rq.data() + (size_t) c.layer * c.n_expert * (c.n_embd / 2);
     const float* S = c.rs.data() + (size_t) c.layer * c.n_expert * NB;
@@ -54,6 +55,61 @@ BASALT_TARGET_AVX2_FMA_F16C void warm_logits(CpuWarm& c, int e0, int e1, const s
             c.logits[(size_t) t * c.n_expert + e] = _mm_cvtss_f32(v);
         }
     }
+}
+
+// the same dots without AVX2: an AVX-only x86 CPU (the E5 v2 hosts) runs them; the warm is a prediction, so the slower
+// path costs a little verify time and nothing else
+static inline float warm_h2f(uint16_t h) {
+    const uint32_t sign = (uint32_t) (h & 0x8000u) << 16;
+    uint32_t e = (h >> 10) & 0x1fu, m = h & 0x3ffu, f;
+    if (e == 0) {
+        if (m == 0) {
+            f = sign;
+        } else {
+            e = 127 - 15 + 1;
+            while (!(m & 0x400u)) { m <<= 1; --e; }
+            f = sign | (e << 23) | ((m & 0x3ffu) << 13);
+        }
+    } else if (e == 31) {
+        f = sign | 0x7f800000u | (m << 13);
+    } else {
+        f = sign | ((e + 112u) << 23) | (m << 13);
+    }
+    float r;
+    std::memcpy(&r, &f, 4);
+    return r;
+}
+
+void warm_logits_scalar(CpuWarm& c, int e0, int e1, const std::atomic<bool>& stop) {
+    const int NB = c.n_embd / 32, pt = c.n_tok;
+    const uint8_t* R = c.rq.data() + (size_t) c.layer * c.n_expert * (c.n_embd / 2);
+    const float* S = c.rs.data() + (size_t) c.layer * c.n_expert * NB;
+    for (int e = e0; e < e1; ++e) {
+        if (stop.load(std::memory_order_relaxed)) return;
+        const uint8_t* row = R + (size_t) e * (c.n_embd / 2);
+        for (int t = 0; t < pt; ++t) {
+            float acc = 0.0f;
+            for (int b = 0; b < NB; ++b) {
+                const uint8_t* q = row + b * 16;
+                const uint8_t* blk = c.xq + ((size_t) t * NB + b) * 36;   // block_q8_1: half d, half s, 32 x int8
+                uint16_t dh;
+                std::memcpy(&dh, blk, 2);
+                const int8_t* xs = (const int8_t*) (blk + 4);
+                int p = 0;
+                for (int i = 0; i < 16; ++i) {
+                    p += ((int) (q[i] & 0x0f) - 8) * (int) xs[i];
+                    p += ((int) (q[i] >> 4) - 8) * (int) xs[i + 16];
+                }
+                acc += (float) p * S[(size_t) e * NB + b] * warm_h2f(dh);
+            }
+            c.logits[(size_t) t * c.n_expert + e] = acc;
+        }
+    }
+}
+
+void warm_logits(CpuWarm& c, int e0, int e1, const std::atomic<bool>& stop) {
+    if (basalt::kernels::cpu::cpu_avx2_ok()) warm_logits_avx2(c, e0, e1, stop);
+    else warm_logits_scalar(c, e0, e1, stop);
 }
 #else
 // layer `c.layer`'s router rows [e0, e1) on the job's tokens
