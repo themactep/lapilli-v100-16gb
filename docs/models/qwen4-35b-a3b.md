@@ -119,6 +119,11 @@ bin/basalt serve Qwen4-35B-A3B-NVFP4.basalt --kv int8 --max-context 262144 --ple
 - **16 GB cards:** the experts that do not fit stay in RAM in the shared expert tier, with the adaptive swaps placing the
   ones a conversation uses. (Lapilli) Basalt's measurements, on Blackwell. On an RTX 5060 Ti alone (`"gpu": "1"`) drafting, images, video, tools and parallel slots all
   run. The shipped profile (`data/profiles/qwen4exp-40x256.prof`) was learned on that card.
+- **16 GB V100s (Lapilli):** the catalog's `settings_16gb` runs the pack on one card with `--kv int8 --ple-io ram
+  --max-context 8192`; the n-gram table is locked in RAM and the experts that do not fit stay in the shared RAM tier.
+  Measured on a V100 16 GB at 300 W: 13.5 GiB on the card and 6.2 GiB of experts in RAM, a 388 s cold load from the
+  disk, and 24.5 t/s writing a short answer at 8K. The same pack at 65536 context runs but leaves too little cache
+  (1.8 t/s). The AVX-only CPU runs the verify's router warm on the AVX1 path.
 - **Context:** `--max-context`, default 8,192, up to 1,048,576. `--kv` default `fp16`; `int8` (recommended) or `k8v4` ((Lapilli) `nvfp4` is not ported to the V100).
   `--kv-resident N` keeps N cells in VRAM and the rest in pinned RAM ([KV cache formats](#kv-cache-formats)).
 - **Slots:** one request runs at a time unless `--max-running N` asks for up to 64, each slot's cells and recurrent state
