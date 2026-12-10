@@ -16,7 +16,7 @@ to the host. The measured pack is `Qwen3.8-FN-UD-IQ3_XXS.basalt` from `jesdga/Qw
 | RAM | 121 GiB |
 | Software | CUDA 12.9, gcc-14, CMake 4.2.3, make |
 | Power limit | 300 W per card |
-| Version | v0.11.0-v100.1 plus 18 commits (`1d75e1eb`), `sm_70` |
+| Version | v0.12.0-v100.2, `sm_70` |
 
 ## Build
 
@@ -28,9 +28,10 @@ CC=gcc-14 CXX=g++-14 cmake -S . -B build70 \
 cmake --build build70 -j24
 ```
 
-CUDA 12.9 rejects gcc-15, so the host compiler is pinned to gcc-14. On v0.11 the `mmq` instances are expensive to
-recompile at `sm_70`: the 15 that the new headers invalidated took about 55 minutes each in `ptxas` on this 24-thread
-Xeon, and a targeted engine, bench and tests build took about two hours. The earlier build's objects took seconds each.
+CUDA 12.9 rejects gcc-15, so the host compiler is pinned to gcc-14. The `mmq` instances are expensive to compile at
+`sm_70`: on v0.11 the 15 that the new headers invalidated took about 55 minutes each in `ptxas` on this 24-thread
+Xeon, and a targeted engine, bench and tests build took about two hours. The v0.12 build from those objects took about
+80 minutes; the earlier build's objects took seconds each.
 
 ## The command
 
@@ -104,6 +105,9 @@ cover IQ3/IQ4/Q2_0. This host can therefore compute an expert in RAM, which the 
 GPU-only refusal is gone for an AVX1 CPU; the placement check still stops the start if the layout names more cards
 than the server sees.
 
+The Qwen4 verify's router warm (`cpu_warm`) had an AVX2/FMA target and was called on every CPU; it now dispatches to a
+scalar path when `cpu_avx2_ok()` is false, so the Qwen4 verify runs on this AVX-only Xeon instead of faulting.
+
 ## v0.11 retest (build `1d75e1eb`)
 
 The branch was rebased onto v0.11.0-v100.1 and the same pack was measured again on one, two, three and four cards.
@@ -145,13 +149,30 @@ The four-card prefill is the outlier: 307 t/s against 833 to 882 on two and thre
 computing rows; the four-card run puts every expert in VRAM and reads the peers' experts over PCIe. This is one cold
 run per cell, not an A/B; a controlled repeat would tell whether the all-on-GPU prefill is the cost.
 
+## v0.12 release metrics (`v0.12.0-v100.2`)
+
+The v0.12 base plus the 16 GB commits, measured again with the models on the 8 TB disk. Each cell is one cold run at
+300 W per card.
+
+- **Qwen3.6-35B-A3B, two-card split** (`--gpu 2,3 --gpu-mode split --kv int8 -p 8192 --depth-decode 32`): 5,931 t/s
+  reading and 161.0 t/s writing; layers 0-18 (10.93 GiB) on the first card, 19-39 (10.87 GiB) on the second. The
+  262144 context also fits, at about 12 GiB a card.
+- **Qwen4-35B-A3B, one 16 GB card** (the catalog's `settings_16gb`: `--kv int8 --ple-io ram --max-context 8192`): a
+  36-token prompt read at 33.2 t/s and 10 tokens written at 24.5 t/s, `cuda0=13.5GiB ram=6.2GiB`; the cold load from
+  the disk took 388 s. The same pack at the server's 65536 context runs but leaves too little expert cache: 1.8 t/s.
+  The GPTQ pack takes the same layout.
+- The Qwen4 verify's router warm had an AVX2-targeted path called on every CPU; it now dispatches to a scalar path
+  when the CPU has no AVX2, so the AVX-only Xeon runs the warm instead of faulting with `SIGILL`.
+- `peer_copy_test` is byte-exact; the engine kept 12 of 12 ordered pairs. The sm_70 parity tests (`dense_tc`,
+  `dense_fused`, `native_grouped`, `moe_ffn`, `iq_avx1`) pass, as do the qwen35 split-plan and catalog tests.
+
 ## Dense models
 
 The dense 27B packs now run on V100: the sm_70 build keeps their dense NVFP4 `window_gemm` kernels, and the two-card
 layer split holds Qwen3.8-27B, Inkling and DaisyRose across two 16 GB cards. The split is a catalog variant
 (`settings_16gb`) and is selected only when the machine has no 32 GB card; the measured 32 GB settings stay the default.
-The v0.11 retest did not include a dense pack: the official NVFP4 27B is 21 GB and does not fit a 16 GB card, and no
-Volta dense pack was present on this host.
+The v0.11 retest did not include a dense pack; the v0.12 release ran the 27B on its two-card split (33.2 t/s writing,
+one short prompt) and the pack is present. The Inkling and DaisyRose packs are still the earlier numbers.
 
 ## Warnings seen on sm_70
 
@@ -162,6 +183,8 @@ Volta dense pack was present on this host.
 - `image encoder: refused: the in-engine image encoder needs one GPU's expert cache with a prompt lend region`: on a
   16 GB card the prompt path allocates its own buffers instead of borrowing cache slots, so an image has nothing to
   lend.
+- `the n-gram table (...) is on a rotational disk (sdb): --ple-io direct reads it at random and can stall a prompt for
+  minutes`: the Qwen4 16 GB layout uses `--ple-io ram`, which locks the table in RAM; the cold load reads it once.
 
 The fused mid-chain is not selected on sm_70: it runs only between the halves of the sm_120 hyper-connection read, so
 without that read the unfused kernels run and no warning is logged.
@@ -175,28 +198,32 @@ longer logs a fallback. The whole-tile and one-tile variants stay on sm_90; a si
 The measured settings stay the default. A machine with only 16 GB cards takes `settings_16gb`/`needs_16gb` from
 `serve/models_catalog.py`; a machine with any 32 GB card keeps the measured layout.
 
-| Model | 16 GB layout | Short-prompt decode |
+| Model | 16 GB layout | Writing, one prompt |
 | --- | --- | ---: |
-| Qwen3.8-27B, Inkling, DaisyRose | two-card split (`gpu 0,1`) | 10.8 / 26.2 / 11.9 tok/s |
-| Qwen3.6-35B-A3B NVFP4 | two-card split (`gpu 0,1`) | 213.6 tok/s |
+| Qwen3.8-27B | two-card split (`gpu 0,1`) | 33.2 tok/s |
+| Inkling, DaisyRose | two-card split (`gpu 0,1`) | 26.2 / 11.9 tok/s |
+| Qwen3.6-35B-A3B NVFP4 | two-card split (`gpu 0,1`) | 161.0 tok/s (8K) |
+| Qwen4-35B-A3B NVFP4 / GPTQ | one card, int8, `--ple-io ram`, 8K | 24.5 tok/s |
 | Flash-Next Q4_K_XL | four-card peer, mmap experts | 1.8 tok/s |
 | Hy4-flash | four-card peer, 16 GiB RAM floor | 3.0 tok/s |
 | DeepSeek-V4.1-Flash Coder | four-card peer | 2.3 tok/s |
 | Gemma 4 26B A4B | one card, RAM experts | 14.2 tok/s |
 
-These are one short prompt each, not benchmarks; the 32 GB measured results for Flash-Next are the table under
-[Results](#results).
+The 27B, Qwen3.6 and Qwen4 rows are v0.12, 300 W, from the 8 TB disk; the rest are the release that measured them. The
+32 GB measured results for Flash-Next are the table under [Results](#results).
 
 Qwen3.6-35B-A3B is the routed-expert pack that takes the two-card split: layers 0-18 and their 4,864 experts on the
-first card, layers 19-39 and their 5,376 on the second, 9.6 GiB of weights on each. At 8K it read a prompt at
-5,931 t/s and wrote at 154.7 t/s; a 23-token prompt at 32K wrote at 213.6 t/s. The 262144 context also fits, with the
-cut growing to about 12 GiB a card.
+first card, layers 19-39 and their 5,376 on the second, 10.9 GiB of weights on each. At 8K it read a prompt at
+5,931 t/s and wrote at 161.0 t/s (v0.12); the 262144 context also fits, with the cut growing to about 12 GiB a card.
 
 ## Serving
 
 The service used here is [`deploy/lapilli.service`](../../deploy/lapilli.service): four cards, 64K context, the LAN
 port, and boot autostart. Install it with `sudo install -m 0644 deploy/lapilli.service /etc/systemd/system/` then
 `sudo systemctl enable --now lapilli`.
+
+The model folder is the 8 TB disk's `/mnt/storage/lapilli-v100/models`, symlinked from the repository's `models/`; the
+service has a `RequiresMountsFor=/mnt/storage` drop-in so it does not start against an unmounted disk.
 
 It starts with `--reasoning-effort none`. A request that names no reasoning effort runs without thinking, so a coding
 harness's routine calls and a summarization request spend their whole output cap on the answer. The web page names an
