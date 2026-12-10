@@ -16,15 +16,15 @@ runs:
       if: runner.os == 'Linux'
       shell: bash
       run: |
-        sudo mkdir -p /usr/local/cuda-13.0
-        sudo chown "$USER:$USER" /usr/local/cuda-13.0
+        sudo mkdir -p /usr/local/cuda-12.6
+        sudo chown "$USER:$USER" /usr/local/cuda-12.6
 
     - name: Cache CUDA toolkit (Linux)
       id: cuda-linux-cache
       if: runner.os == 'Linux'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: /usr/local/cuda-13.0
+        path: /usr/local/cuda-12.6
         key: cuda-linux-${{ runner.arch }}-${{ inputs.cuda-version }}-v1
 
     - name: CUDA toolkit (Linux)
