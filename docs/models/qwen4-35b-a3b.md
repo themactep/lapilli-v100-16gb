@@ -52,6 +52,11 @@ frames a second; `--video-max-tokens` sets another budget, up to 262,144. Qwen's
   ones a conversation uses. On an RTX 5060 Ti alone (`"gpu": "1"`), 13.7 GiB on the card and 6.0 GiB of experts in RAM
   (17.5 GB page-locked), the expert cache hits 99.5% of routed experts; drafting, images, video, tools and parallel slots
   all run. The shipped profile (`data/profiles/qwen4exp-40x256.prof`) was learned on that card.
+- **16 GB V100s (Lapilli):** the catalog's `settings_16gb` runs the pack on one card with `--kv int8 --ple-io ram
+  --max-context 8192`; the n-gram table is locked in RAM and the experts that do not fit stay in the shared RAM tier.
+  Measured on a V100 16 GB at 300 W: 13.5 GiB on the card and 6.2 GiB of experts in RAM, a 388 s cold load from the
+  disk, and 24.5 t/s writing a short answer at 8K. The same pack at 65536 context runs but leaves too little cache
+  (1.8 t/s). The AVX-only CPU runs the verify's router warm on the AVX1 path.
 - **Context:** `--max-context`, default 8,192, up to 1,048,576. `--kv int8` (recommended) or fp16.
 - **Slots:** up to 64 requests run at once with no setting, each slot's cells and recurrent state from the KV pool
   ([running](../running.md#concurrent-requests); `--max-running` caps them).
