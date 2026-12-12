@@ -177,6 +177,12 @@ runs:
         }
         $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
+    - name: unzip for ccache (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      # ccache-action installs its Windows build with `unzip`, which the runner image no longer ships.
+      run: choco install unzip --no-progress -y
+
     - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
       with:
         install: ${{ runner.os == 'Windows' && 'no' || 'detect' }}
