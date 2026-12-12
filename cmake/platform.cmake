@@ -20,7 +20,11 @@ if(WERROR)
   target_compile_options(warnings INTERFACE
     $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/WX>
     $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-Werror>
-    $<$<COMPILE_LANGUAGE:CUDA>:SHELL:--Werror all-warnings>)
+    $<$<COMPILE_LANGUAGE:CUDA>:SHELL:--Werror all-warnings>
+    # (Lapilli) the V100 pass compiles the Blackwell-only kernels' bodies empty, so cudafe reports some of their
+    # members and helpers as declared but never referenced (#177). That diagnostic is expected on sm_70; keep every
+    # other warning fatal instead of annotating each upstream struct again after every update.
+    $<$<COMPILE_LANGUAGE:CUDA>:SHELL:-Xcudafe --diag_suppress=177>)
 endif()
 
 # The file, memory and process calls the engine makes, so the Win32 and POSIX spellings live in one place.
