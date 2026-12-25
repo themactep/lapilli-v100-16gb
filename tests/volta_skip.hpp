@@ -16,6 +16,7 @@ inline bool skip_on_volta(const char* what) {
 /// draws the inputs), or `v100`'s, a V100 under Windows (MSVC draws other inputs, and a V100 sums in another order).  On a V100 with
 /// another standard library nothing is recorded: the hash is printed, not judged.
 inline bool frozen_bits_ok(unsigned long long got, unsigned long long upstream, unsigned long long v100, const char* what) {
+    (void) v100;   // only the MSVC branch below reads it
     if (!basalt::volta::card()) return got == upstream;
 #ifdef _MSVC_STL_VERSION   // Microsoft's standard library: the one the V100's bits were recorded with
     const bool ok = got == v100;

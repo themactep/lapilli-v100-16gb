@@ -42,6 +42,7 @@ bool Prefill::Run::Chunk::moe_route(int64_t l, const core::LayerView& v) {
 
 // The rows of the routed experts and of the shared one, weighed into bo; a dense model's feed-forward.
 bool Prefill::Run::Chunk::moe(int64_t l, const core::LayerView& v) {
+    (void) l;
     if (g.dense()) {
         const core::WeightRef *wg = need(v, "ffn_gate.weight", err), *wu = need(v, "ffn_up.weight", err),
                               *wd = need(v, "ffn_down.weight", err);

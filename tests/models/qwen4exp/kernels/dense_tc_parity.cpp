@@ -658,6 +658,13 @@ bool i8_wide_identity(const Case& a, const Case* b, cudaStream_t s) {
     if (b) cudaMemcpy(dwb, wb.data(), wb.size(), cudaMemcpyHostToDevice);
     cudaMemcpy(dx, x.data(), x.size() * 4, cudaMemcpyHostToDevice);
     cudaDeviceSynchronize();
+    const bool supported = b ? basalt::kernels::dense_tc_pair_supported(a.type, b->type, a.n_in)
+                             : basalt::kernels::dense_tc_supported(a.type, a.n_in, a.n_out, dwa);
+    if (!supported) {
+        std::printf("%-10s%s%-10s T=41..256 skipped: not supported on this device\n", a.name, b ? " + " : "", b ? b->name : "");
+        cudaFree(dwa); cudaFree(dwb); cudaFree(xq); cudaFree(dx); cudaFree(ya); cudaFree(yb); cudaFree(oa); cudaFree(ob);
+        return true;
+    }
     basalt::kernels::native_quantize_q8_1(dx, xq, a.n_in, TM, s);
     auto run = [&](const void* xc, float* y0, float* y1, int cols) {
         if (b) basalt::kernels::dense_tc_pair(a.type, dwa, y0, a.n_out, b->type, dwb, y1, nb, xc, a.n_in, cols, s);
